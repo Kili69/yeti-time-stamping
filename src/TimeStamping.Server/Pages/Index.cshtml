@@ -1,0 +1,42 @@
+@page "/"
+<!doctype html>
+<html lang="de">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Time-Stamping</title>
+    <link rel="stylesheet" href="/site.css" />
+</head>
+<body>
+<main>
+    <p class="eyebrow">RFC 3161 / RFC 5816</p>
+    <h1>Time-Stamping</h1>
+    <p class="lead">Zeitstempel anfordern. Ohne Benutzerkonto.</p>
+    <section>
+        <h2>Oeffentlicher Zeitstempeldienst</h2>
+        <p>Sende eine binaere RFC-3161-Anfrage an <code>POST /tsa</code>.
+            Dokumente bleiben bei dir: Der Dienst verarbeitet ausschliesslich ihren Hash.</p>
+        <dl>
+            <dt>Request</dt><dd><code>application/timestamp-query</code></dd>
+            <dt>Response</dt><dd><code>application/timestamp-reply</code></dd>
+            <dt>Hashverfahren</dt><dd>SHA-256, SHA-384, SHA-512</dd>
+            <dt>Signatur</dt><dd>RSA / SHA-256, privater Schluessel im Azure Key Vault</dd>
+        </dl>
+        <h3>Beispiel mit OpenSSL und curl</h3>
+        <pre>openssl ts -query -data dokument.pdf -sha256 -cert -out request.tsq
+curl --fail-with-body -H "Content-Type: application/timestamp-query" --data-binary "@@request.tsq" https://DEIN-HOST/tsa -o response.tsr
+openssl ts -reply -in response.tsr -text
+openssl ts -verify -queryfile request.tsq -in response.tsr -CAfile root-ca.pem -untrusted tsa-chain.pem</pre>
+        <p>Der Dienst stellt ohne konfigurierte TSA-Identitaet und aktuelle Zeitsynchronisationspruefung
+            keine Zeitstempel aus. Die Signatur allein begruendet keine oeffentliche oder qualifizierte Vertrauensstellung.</p>
+    </section>
+    <section>
+        <h2>Datenschutz</h2>
+        <p>Keine Anmeldung und keine Speicherung von Dokumenten oder Anfrage-Hashes durch die Anwendung.
+            Netzwerkbetreiber und Hosting-Infrastruktur koennen dennoch Verbindungsdaten erfassen.
+            Der Betreiber muss vor Veroeffentlichung seine Datenschutzhinweise und TSA-Richtlinie ergaenzen.</p>
+    </section>
+    <a class="button" href="/Admin">Administration mit Microsoft Entra</a>
+</main>
+</body>
+</html>

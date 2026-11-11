@@ -1,0 +1,12 @@
+.copilot-azure/
+**/bin/
+**/obj/
+.vs/
+.vscode/
+TestResults/
+*.user
+*.pfx
+*.p12
+*.key
+.env
+clock-attestation.json
