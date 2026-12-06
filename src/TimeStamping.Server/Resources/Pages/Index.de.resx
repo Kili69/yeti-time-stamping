@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <data name="Lead" xml:space="preserve"><value>Zeitstempel anfordern. Ohne Benutzerkonto.</value></data>
+  <data name="CertificateAndInterface" xml:space="preserve"><value>TSA-Zertifikat und Zeitstempelschnittstelle</value></data>
+  <data name="CertificateInformation" xml:space="preserve"><value>Zertifikatsinformationen</value></data>
+  <data name="Subject" xml:space="preserve"><value>Subject</value></data>
+  <data name="Issuer" xml:space="preserve"><value>Aussteller</value></data>
+  <data name="SerialNumber" xml:space="preserve"><value>Seriennummer</value></data>
+  <data name="Thumbprint" xml:space="preserve"><value>Thumbprint (SHA-1)</value></data>
+  <data name="Fingerprint" xml:space="preserve"><value>Fingerabdruck (SHA-256)</value></data>
+  <data name="KeyAlgorithm" xml:space="preserve"><value>Schluesselalgorithmus</value></data>
+  <data name="Bits" xml:space="preserve"><value>Bit</value></data>
+  <data name="KeyPurpose" xml:space="preserve"><value>Verwendungszweck</value></data>
+  <data name="TimeStamping" xml:space="preserve"><value>Zeitstempel</value></data>
+  <data name="CertificateUnavailable" xml:space="preserve"><value>TSA-Zertifikatsinformationen sind derzeit nicht verfuegbar. Details stehen im Serverprotokoll.</value></data>
+  <data name="RfcInterface" xml:space="preserve"><value>RFC-3161-Schnittstelle</value></data>
+  <data name="RequestInstructionsPrefix" xml:space="preserve"><value>Sende eine binaere RFC-3161-Anfrage an</value></data>
+  <data name="RequestInstructionsSuffix" xml:space="preserve"><value>Dokumente bleiben bei dir: Der Dienst verarbeitet ausschliesslich ihren Hash.</value></data>
+  <data name="Request" xml:space="preserve"><value>Anfrage</value></data>
+  <data name="Response" xml:space="preserve"><value>Antwort</value></data>
+  <data name="HashAlgorithms" xml:space="preserve"><value>Hashverfahren</value></data>
+  <data name="SignatureAlgorithm" xml:space="preserve"><value>Signaturverfahren</value></data>
+  <data name="OpenSslExample" xml:space="preserve"><value>Beispiel mit OpenSSL und curl</value></data>
+  <data name="HostPlaceholder" xml:space="preserve"><value>DEIN-HOST</value></data>
+  <data name="DocumentPlaceholder" xml:space="preserve"><value>dokument.pdf</value></data>
+  <data name="SignToolExample" xml:space="preserve"><value>Windows SignTool: signiertes Skript mit Zeitstempel versehen</value></data>
+  <data name="SignToolInstructions" xml:space="preserve"><value>Fuer bereits Authenticode-signierte Skripte. SignTool ist Bestandteil des Windows SDK. Das folgende Beispiel verwendet ausschliesslich den lokalen HTTP-Testendpunkt, der mit WebServer.Protocol=http und WebServer.Port=5167 ausdruecklich aktiviert werden muss.</value></data>
+  <data name="ScriptPlaceholder" xml:space="preserve"><value>skript.signed.ps1</value></data>
+  <data name="IssuanceRequirements" xml:space="preserve"><value>Der Dienst stellt ohne konfigurierte TSA-Identitaet und aktuelle Zeitsynchronisationspruefung keine Zeitstempel aus. Die Signatur allein begruendet keine oeffentliche oder qualifizierte Vertrauensstellung.</value></data>
+  <data name="PolicyAndPrivacy" xml:space="preserve"><value>TSA-Policy und Datenschutz</value></data>
+  <data name="TsaDescription" xml:space="preserve"><value>Dieser Server stellt als Zeitstempelstelle (Time Stamping Authority, TSA) kryptografisch signierte Zeitstempel gemaess RFC 3161 und RFC 5816 bereit.</value></data>
+  <data name="PolicyPrefix" xml:space="preserve"><value>Ausgestellte Zeitstempel werden der konfigurierten TSA-Policy mit der OID</value></data>
+  <data name="PolicySuffix" xml:space="preserve"><value> zugeordnet. Die OID bezeichnet die angewendete Richtlinie; sie stellt fuer sich allein keinen Nachweis der Erfuellung ihrer Anforderungen dar.</value></data>
+  <data name="PolicyMissing" xml:space="preserve"><value>Eine TSA-Policy ist nicht konfiguriert. Die Ausstellung von Zeitstempeln ist gesperrt.</value></data>
+  <data name="PrivacyDescription" xml:space="preserve"><value>Die Nutzung der Zeitstempelschnittstelle erfordert kein Benutzerkonto. Die Anwendung verarbeitet ausschliesslich die uebermittelten Hashwerte; Dokumente werden nicht uebertragen. Anfrage-Hashwerte werden von der Anwendung weder gespeichert noch protokolliert. Die Netzwerk- und Hosting-Infrastruktur kann Verbindungsdaten erfassen. Zur Missbrauchsabwehr verarbeitet der Server Quell-IP-Adressen voruebergehend im Arbeitsspeicher und gleicht sie mit konfigurierten IP-Sperren ab. Fuer die Festlegung und Veroeffentlichung der TSA-Policy, die Pruefung ihrer Anforderungen sowie die Datenschutzinformationen und Aufbewahrungsfristen ist der Betreiber verantwortlich.</value></data>
+  <data name="LogoAlt" xml:space="preserve"><value>Yeti-Logo</value></data>
+  <data name="Version" xml:space="preserve"><value>Version</value></data>
+</root>

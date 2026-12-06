@@ -1,0 +1,31 @@
+<Project>
+  <UsingTask TaskName="GenerateComponentVersion" TaskFactory="RoslynCodeTaskFactory"
+             AssemblyFile="$([System.IO.Path]::Combine('$(MSBuildToolsPath)', 'Microsoft.Build.Tasks.Core.dll'))">
+    <ParameterGroup>
+      <Major ParameterType="System.Int32" Required="true" />
+      <Component ParameterType="System.String" Required="true" />
+      <RepositoryRoot ParameterType="System.String" Required="true" />
+      <StateDirectory ParameterType="System.String" />
+      <BuildDate ParameterType="System.String" />
+      <BuildCounter ParameterType="System.String" />
+      <BuildBranch ParameterType="System.String" />
+      <ProductVersion ParameterType="System.String" Output="true" />
+      <NumericVersion ParameterType="System.String" Output="true" />
+    </ParameterGroup>
+    <Task>
+      <Code Type="Class" Language="cs" Source="$([System.IO.Path]::Combine('$(MSBuildThisFileDirectory)', 'tools', 'GenerateComponentVersion.cs'))" />
+    </Task>
+  </UsingTask>
+  <Target Name="AssignComponentVersion" BeforeTargets="GetAssemblyVersion"
+          Condition="'$(VersionComponent)' != '' and '$(DesignTimeBuild)' != 'true'">
+    <GenerateComponentVersion Major="$(VersionMajor)" Component="$(VersionComponent)"
+        RepositoryRoot="$(MSBuildThisFileDirectory)" StateDirectory="$(BuildVersionStateDirectory)"
+        BuildDate="$(BuildDate)" BuildCounter="$(BuildCounter)" BuildBranch="$(BuildBranch)">
+      <Output TaskParameter="ProductVersion" PropertyName="Version" />
+      <Output TaskParameter="ProductVersion" PropertyName="InformationalVersion" />
+      <Output TaskParameter="NumericVersion" PropertyName="AssemblyVersion" />
+      <Output TaskParameter="NumericVersion" PropertyName="FileVersion" />
+    </GenerateComponentVersion>
+    <Message Importance="high" Text="$(VersionComponent) version: $(InformationalVersion)" />
+  </Target>
+</Project>

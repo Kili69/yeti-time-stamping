@@ -20,7 +20,9 @@ public sealed class AttestedClock(IOptions<TsaOptions> options, TimeProvider tim
         ClockAttestation? attestation;
         try
         {
-            await using var stream = File.OpenRead(settings.ClockAttestationPath);
+            await using var stream = new FileStream(settings.ClockAttestationPath, FileMode.Open,
+                FileAccess.Read, FileShare.Read | FileShare.Delete, 4096,
+                FileOptions.Asynchronous | FileOptions.SequentialScan);
             attestation = await JsonSerializer.DeserializeAsync<ClockAttestation>(stream,
                 cancellationToken: cancellationToken);
         }

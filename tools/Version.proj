@@ -1,0 +1,8 @@
+<Project>
+  <Import Project="..\Directory.Build.props" />
+  <Import Project="..\Directory.Build.targets" />
+  <Target Name="WriteVersion" DependsOnTargets="AssignComponentVersion">
+    <Error Condition="'$(VersionResultPath)' == ''" Text="VersionResultPath is required." />
+    <WriteLinesToFile File="$(VersionResultPath)" Lines="$(InformationalVersion);$(FileVersion)" Overwrite="true" />
+  </Target>
+</Project>

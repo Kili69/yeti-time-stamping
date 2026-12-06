@@ -10,3 +10,4 @@ TestResults/
 *.key
 .env
 clock-attestation.json
+.build-version/

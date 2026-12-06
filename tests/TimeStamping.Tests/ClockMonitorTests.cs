@@ -1,0 +1,313 @@
+using System.Buffers.Binary;
+using System.Net;
+using System.Net.Sockets;
+using System.Text.Json;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using TimeStamping.ClockMonitor;
+using TimeStamping.Server;
+
+namespace TimeStamping.Tests;
+
+public sealed class ClockMonitorTests
+{
+    [Theory]
+    [InlineData("2026-12-06T12:00:00Z", 20)]
+    [InlineData("2026-12-06T12:00:00Z", -20)]
+    [InlineData("2036-02-07T06:28:17Z", 20)]
+    public void NtpMeasurementComputesHostOffsetAndHandlesEraRollover(string utc, double offset)
+    {
+        var sentAt = DateTimeOffset.Parse(utc);
+        var request = NtpProtocol.CreateRequest(sentAt);
+        var remoteReceivedAt = sentAt.AddMilliseconds(25 - offset);
+        var response = Response(request, remoteReceivedAt, remoteReceivedAt);
+        var measurement = NtpProtocol.ParseResponse(request, response, sentAt,
+            sentAt.AddMilliseconds(50), TimeSpan.FromMilliseconds(50), new ClockMonitorOptions());
+        Assert.InRange(measurement.OffsetMilliseconds, offset - 0.001, offset + 0.001);
+        Assert.Equal(50, measurement.RoundTripMilliseconds);
+        Assert.Equal(25, measurement.RootDistanceMilliseconds);
+        Assert.Equal(sentAt.AddMilliseconds(50), measurement.CheckedAtUtc);
+    }
+
+    [Theory]
+    [InlineData("short")]
+    [InlineData("extended")]
+    [InlineData("client-mode")]
+    [InlineData("old-version")]
+    [InlineData("unsynchronized")]
+    [InlineData("leap-second")]
+    [InlineData("kiss-of-death")]
+    [InlineData("invalid-stratum")]
+    [InlineData("wrong-request")]
+    [InlineData("missing-timestamp")]
+    [InlineData("reversed-timestamps")]
+    [InlineData("future-reference")]
+    [InlineData("negative-root-delay")]
+    [InlineData("excessive-dispersion")]
+    public void InvalidNtpResponsesCannotAttestTheClock(string fault)
+    {
+        var sentAt = DateTimeOffset.Parse("2026-12-06T12:00:00Z");
+        var request = NtpProtocol.CreateRequest(sentAt);
+        var response = Response(request, sentAt.AddMilliseconds(10), sentAt.AddMilliseconds(10));
+        switch (fault)
+        {
+            case "short": Array.Resize(ref response, 47); break;
+            case "extended": Array.Resize(ref response, 52); break;
+            case "client-mode": response[0] = 0x23; break;
+            case "old-version": response[0] = 0x14; break;
+            case "unsynchronized": response[0] = 0xE4; break;
+            case "leap-second": response[0] = 0x64; break;
+            case "kiss-of-death": response[1] = 0; break;
+            case "invalid-stratum": response[1] = 16; break;
+            case "wrong-request": response[24] ^= 1; break;
+            case "missing-timestamp": response.AsSpan(32, 8).Clear(); break;
+            case "reversed-timestamps": Timestamp(response.AsSpan(40), sentAt); break;
+            case "future-reference": Timestamp(response.AsSpan(16), sentAt.AddSeconds(1)); break;
+            case "negative-root-delay": BinaryPrimitives.WriteInt32BigEndian(response.AsSpan(4), -1); break;
+            case "excessive-dispersion": BinaryPrimitives.WriteUInt32BigEndian(response.AsSpan(8), 65536); break;
+        }
+        Assert.Throws<ClockMeasurementException>(() => NtpProtocol.ParseResponse(request, response,
+            sentAt, sentAt.AddMilliseconds(20), TimeSpan.FromMilliseconds(20), new ClockMonitorOptions()));
+    }
+
+    [Fact]
+    public void ClockStepDuringMeasurementIsRejected()
+    {
+        var sentAt = DateTimeOffset.Parse("2026-12-06T12:00:00Z");
+        var request = NtpProtocol.CreateRequest(sentAt);
+        var response = Response(request, sentAt.AddMilliseconds(10), sentAt.AddMilliseconds(10));
+        Assert.Throws<ClockMeasurementException>(() => NtpProtocol.ParseResponse(request, response,
+            sentAt, sentAt.AddMilliseconds(100), TimeSpan.FromMilliseconds(20), new ClockMonitorOptions()));
+    }
+
+    [Theory]
+    [InlineData(400, 100, 100, true)]
+    [InlineData(-400, 100, 100, true)]
+    [InlineData(400.001, 100, 100, false)]
+    [InlineData(-400.001, 100, 100, false)]
+    [InlineData(0, 100.001, 0, false)]
+    [InlineData(0, 0, 100.001, false)]
+    [InlineData(double.NaN, 0, 0, false)]
+    public void OffsetBudgetIncludesMeasurementUncertainty(double offset, double roundTrip,
+        double rootDistance, bool accepted)
+    {
+        var measurement = new ClockMeasurement(DateTimeOffset.UtcNow, offset, roundTrip, rootDistance);
+        if (accepted)
+            NtpProtocol.ValidateMeasurement(measurement, new ClockMonitorOptions());
+        else
+            Assert.Throws<ClockMeasurementException>(() =>
+                NtpProtocol.ValidateMeasurement(measurement, new ClockMonitorOptions()));
+    }
+
+    [Fact]
+    public async Task ProbeMeasuresAgainstConfiguredUdpEndpoint()
+    {
+        using var server = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var options = Options.Create(new ClockMonitorOptions
+        {
+            NtpServer = "127.0.0.1",
+            NtpPort = ((IPEndPoint)server.Client.LocalEndPoint!).Port,
+            MaximumRoundTripMilliseconds = 1000,
+            MaximumRootDistanceMilliseconds = 1000
+        });
+        var reply = Task.Run(async () =>
+        {
+            var received = await server.ReceiveAsync(timeout.Token);
+            var remoteReceivedAt = DateTimeOffset.UtcNow;
+            var response = Response(received.Buffer, remoteReceivedAt, DateTimeOffset.UtcNow);
+            await server.SendAsync(response, received.RemoteEndPoint, timeout.Token);
+        }, timeout.Token);
+        var probe = new NtpClockProbe(options, TimeProvider.System);
+        var measurement = await probe.MeasureAsync(timeout.Token);
+        await reply;
+        Assert.InRange(Math.Abs(measurement.OffsetMilliseconds) + measurement.RootDistanceMilliseconds, 0, 500);
+    }
+
+    [Fact]
+    public async Task MissingNtpReplyTimesOutRatherThanAttesting()
+    {
+        using var server = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        var probe = new NtpClockProbe(Options.Create(new ClockMonitorOptions
+        {
+            NtpServer = "127.0.0.1",
+            NtpPort = ((IPEndPoint)server.Client.LocalEndPoint!).Port,
+            TimeoutSeconds = 1
+        }), TimeProvider.System);
+        await Assert.ThrowsAsync<TimeoutException>(() => probe.MeasureAsync(default));
+    }
+
+    [Fact]
+    public async Task ProbePreservesCallerCancellation()
+    {
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+        var probe = new NtpClockProbe(Options.Create(new ClockMonitorOptions { NtpServer = "127.0.0.1" }),
+            TimeProvider.System);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => probe.MeasureAsync(cancellation.Token));
+    }
+
+    [Fact]
+    public async Task SuccessfulCheckAtomicallyReplacesReadableAttestationAndMatchesServerSchema()
+    {
+        var directory = Directory.CreateTempSubdirectory("TimeStamping.ClockMonitor.Tests.");
+        var path = Path.Combine(directory.FullName, "clock-attestation.json");
+        try
+        {
+            await File.WriteAllTextAsync(path, "previous");
+            await using var previous = new FileStream(path, FileMode.Open, FileAccess.Read,
+                FileShare.Read | FileShare.Delete);
+            var now = DateTimeOffset.UtcNow;
+            var options = Options.Create(new ClockMonitorOptions { AttestationPath = path });
+            using var worker = new ClockMonitorWorker(
+                new FixedProbe(new ClockMeasurement(now, 12.5, 10, 5)), new AttestationWriter(options),
+                options, TimeProvider.System, NullLogger<ClockMonitorWorker>.Instance);
+            Assert.True(await worker.CheckOnceAsync(default));
+            using var reader = new StreamReader(previous);
+            Assert.Equal("previous", await reader.ReadToEndAsync());
+            using var json = JsonDocument.Parse(await File.ReadAllTextAsync(path));
+            Assert.Equal(2, json.RootElement.EnumerateObject().Count());
+            Assert.Equal(now, json.RootElement.GetProperty("CheckedAtUtc").GetDateTimeOffset());
+            Assert.Equal(12.5, json.RootElement.GetProperty("OffsetMilliseconds").GetDouble());
+            var clock = new AttestedClock(Options.Create(new TsaOptions { ClockAttestationPath = path }),
+                new FixedTimeProvider(now), NullLogger<AttestedClock>.Instance);
+            Assert.Equal(now, await clock.GetUtcNowAsync(default));
+            Assert.Single(directory.GetFiles());
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("timeout")]
+    [InlineData("invalid-response")]
+    [InlineData("unreachable")]
+    [InlineData("excessive-offset")]
+    public async Task FailedCheckRemovesPreviousAttestation(string fault)
+    {
+        var directory = Directory.CreateTempSubdirectory("TimeStamping.ClockMonitor.Tests.");
+        var path = Path.Combine(directory.FullName, "clock-attestation.json");
+        try
+        {
+            await File.WriteAllTextAsync(path, "previous");
+            var options = Options.Create(new ClockMonitorOptions { AttestationPath = path });
+            INtpClockProbe probe = fault switch
+            {
+                "timeout" => new FailedProbe(new TimeoutException()),
+                "invalid-response" => new FailedProbe(new ClockMeasurementException("Invalid packet.")),
+                "unreachable" => new FailedProbe(new SocketException((int)SocketError.HostUnreachable)),
+                _ => new FixedProbe(new ClockMeasurement(DateTimeOffset.UtcNow, 501, 0, 0))
+            };
+            using var worker = new ClockMonitorWorker(probe, new AttestationWriter(options),
+                options, TimeProvider.System, NullLogger<ClockMonitorWorker>.Instance);
+            Assert.False(await worker.CheckOnceAsync(default));
+            Assert.False(File.Exists(path));
+            Assert.Empty(directory.GetFiles());
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task CancelledWriteDoesNotPublishOrLeaveTemporaryFiles()
+    {
+        var directory = Directory.CreateTempSubdirectory("TimeStamping.ClockMonitor.Tests.");
+        var path = Path.Combine(directory.FullName, "clock-attestation.json");
+        try
+        {
+            await File.WriteAllTextAsync(path, "previous");
+            var writer = new AttestationWriter(Options.Create(new ClockMonitorOptions { AttestationPath = path }));
+            using var cancellation = new CancellationTokenSource();
+            cancellation.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => writer.WriteAsync(
+                new ClockMeasurement(DateTimeOffset.UtcNow, 0, 0, 0), cancellation.Token));
+            Assert.Equal("previous", await File.ReadAllTextAsync(path));
+            Assert.Single(directory.GetFiles());
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task WorkerOwnsOutputExclusivelyAndInvalidatesItOnShutdown()
+    {
+        var directory = Directory.CreateTempSubdirectory("TimeStamping.ClockMonitor.Tests.");
+        var path = Path.Combine(directory.FullName, "clock-attestation.json");
+        var options = Options.Create(new ClockMonitorOptions { AttestationPath = path });
+        using var worker = new ClockMonitorWorker(
+            new FixedProbe(new ClockMeasurement(DateTimeOffset.UtcNow, 0, 0, 0)),
+            new AttestationWriter(options), options, TimeProvider.System,
+            NullLogger<ClockMonitorWorker>.Instance);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        try
+        {
+            await worker.StartAsync(timeout.Token);
+            while (!File.Exists(path))
+                await Task.Delay(10, timeout.Token);
+            Assert.Throws<IOException>(() => new AttestationWriter(options).AcquireOwnership());
+            await worker.StopAsync(timeout.Token);
+            Assert.False(File.Exists(path));
+            using var ownership = new AttestationWriter(options).AcquireOwnership();
+        }
+        finally
+        {
+            await worker.StopAsync(default);
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("https://ntp.example.test")]
+    [InlineData(" ntp.example.test")]
+    public void MissingOrInvalidTimeSourcePreventsMonitorStartup(string host)
+    {
+        Assert.False(ClockMonitorOptions.IsValid(new ClockMonitorOptions
+        {
+            NtpServer = host,
+            AttestationPath = Path.Combine(Path.GetTempPath(), "clock-attestation.json")
+        }));
+    }
+
+    private static byte[] Response(byte[] request, DateTimeOffset receivedAt, DateTimeOffset sentAt)
+    {
+        var response = new byte[48];
+        response[0] = 0x24;
+        response[1] = 1;
+        Timestamp(response.AsSpan(16), receivedAt.AddSeconds(-1));
+        request.AsSpan(40, 8).CopyTo(response.AsSpan(24));
+        Timestamp(response.AsSpan(32), receivedAt);
+        Timestamp(response.AsSpan(40), sentAt);
+        return response;
+    }
+
+    private static void Timestamp(Span<byte> destination, DateTimeOffset time)
+    {
+        var ticks = (time - new DateTimeOffset(1900, 1, 1, 0, 0, 0, TimeSpan.Zero)).Ticks;
+        BinaryPrimitives.WriteUInt32BigEndian(destination, unchecked((uint)(ticks / TimeSpan.TicksPerSecond)));
+        BinaryPrimitives.WriteUInt32BigEndian(destination.Slice(4),
+            (uint)((ulong)(ticks % TimeSpan.TicksPerSecond) * (1UL << 32) / TimeSpan.TicksPerSecond));
+    }
+
+    private sealed class FixedProbe(ClockMeasurement measurement) : INtpClockProbe
+    {
+        public Task<ClockMeasurement> MeasureAsync(CancellationToken cancellationToken) => Task.FromResult(measurement);
+    }
+
+    private sealed class FailedProbe(Exception exception) : INtpClockProbe
+    {
+        public Task<ClockMeasurement> MeasureAsync(CancellationToken cancellationToken) =>
+            Task.FromException<ClockMeasurement>(exception);
+    }
+
+    private sealed class FixedTimeProvider(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+    }
+}

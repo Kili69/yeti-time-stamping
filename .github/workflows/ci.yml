@@ -2,15 +2,46 @@ name: Build and test
 
 on:
   push:
-    branches: [main]
+    branches: ['**']
   pull_request:
 
 permissions:
   contents: read
 
 jobs:
-  test:
+  version:
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      server_counter: ${{ steps.allocate.outputs.server_counter }}
+      monitor_counter: ${{ steps.allocate.outputs.monitor_counter }}
+      build_date: ${{ steps.allocate.outputs.build_date }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - name: Allocate component versions
+        id: allocate
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_BRANCH: ${{ github.ref_name }}
+        run: ./tools/New-GitHubBuildVersions.ps1 -Repository $env:GITHUB_REPOSITORY -Commit $env:GITHUB_SHA -Branch $env:BUILD_BRANCH
+  test:
+    needs: version
+    if: ${{ !cancelled() && (github.event_name != 'push' || needs.version.result == 'success') }}
+    env:
+      BuildDate: ${{ needs.version.outputs.build_date }}
+      ServerBuildCounter: ${{ needs.version.outputs.server_counter }}
+      MonitorBuildCounter: ${{ needs.version.outputs.monitor_counter }}
+      VERSION_BUILD_BRANCH: ${{ github.head_ref || github.ref_name }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -18,4 +49,5 @@ jobs:
           dotnet-version: "10.0.x"
       - run: dotnet restore TimeStamping.sln
       - run: dotnet test TimeStamping.sln --configuration Release --no-restore
-      - run: dotnet publish src/TimeStamping.Server --configuration Release --no-restore --output publish
+      - run: dotnet publish src/TimeStamping.Server --configuration Release --no-build --no-restore --output publish
+      - run: dotnet publish src/TimeStamping.ClockMonitor --configuration Release --no-build --no-restore --output publish-monitor

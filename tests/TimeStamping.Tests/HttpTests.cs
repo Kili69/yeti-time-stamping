@@ -1,16 +1,13 @@
 using System.Net;
-using System.Security.Claims;
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Security.Cryptography.Pkcs;
-using System.Text.Encodings.Web;
-using System.Text.RegularExpressions;
-using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using TimeStamping.Server;
 
@@ -28,35 +25,42 @@ public sealed class ServerFactory(int permits = 60) : WebApplicationFactory<Prog
             new Dictionary<string, string?>
             {
                 ["Timestamping:PolicyOid"] = TestSettings.Policy,
-                ["Timestamping:RequestsPerMinute"] = permits.ToString(),
-                ["Entra:TenantId"] = "",
-                ["Entra:ClientId"] = ""
+                ["Timestamping:RequestsPerMinute"] = permits.ToString()
             }));
         builder.ConfigureServices(services =>
         {
+            services.AddSingleton<IStartupFilter, TestClientAddressFilter>();
             services.RemoveAll<ITimestampSigner>();
             services.RemoveAll<ITimestampClock>();
             services.AddSingleton<ITimestampSigner>(Signer);
             services.AddSingleton<ITimestampClock>(Clock);
-            services.AddAuthentication(options =>
-            {
-                options.DefaultScheme = "Test";
-                options.DefaultChallengeScheme = "Test";
-                options.DefaultAuthenticateScheme = "Test";
-            }).AddScheme<AuthenticationSchemeOptions, TestAuthenticationHandler>("Test", _ => { });
         });
     }
 
-    public HttpClient Client(string? role = null)
+    public HttpClient Client(string? address = null)
     {
         var client = CreateClient(new WebApplicationFactoryClientOptions
         {
             BaseAddress = new Uri("https://localhost"),
             AllowAutoRedirect = false
         });
-        if (role is not null)
-            client.DefaultRequestHeaders.Add("X-Test-Role", role);
+        if (address is not null)
+            client.DefaultRequestHeaders.Add("X-Test-Client-IP", address);
         return client;
+    }
+
+    public sealed class TestClientAddressFilter : IStartupFilter
+    {
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+        {
+            app.Use((context, nextMiddleware) =>
+            {
+                context.Connection.RemoteIpAddress = context.Request.Headers.TryGetValue("X-Test-Client-IP", out var address)
+                    ? IPAddress.Parse(address.ToString()) : IPAddress.Loopback;
+                return nextMiddleware();
+            });
+            next(app);
+        };
     }
 
     protected override void Dispose(bool disposing)
@@ -67,22 +71,26 @@ public sealed class ServerFactory(int permits = 60) : WebApplicationFactory<Prog
     }
 }
 
-public sealed class TestAuthenticationHandler(IOptionsMonitor<AuthenticationSchemeOptions> options,
-    ILoggerFactory logger, UrlEncoder encoder) : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
-{
-    protected override Task<AuthenticateResult> HandleAuthenticateAsync()
-    {
-        if (!Request.Headers.TryGetValue("X-Test-Role", out var role))
-            return Task.FromResult(AuthenticateResult.NoResult());
-        var identity = new ClaimsIdentity(
-            [new Claim(ClaimTypes.Name, "Test Administrator"), new Claim(ClaimTypes.Role, role.ToString())], Scheme.Name);
-        return Task.FromResult(AuthenticateResult.Success(
-            new AuthenticationTicket(new ClaimsPrincipal(identity), Scheme.Name)));
-    }
-}
-
 public sealed class HttpTests
 {
+    [Fact]
+    public async Task HostSettingsDoNotOverrideFileConfiguration()
+    {
+        using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("Timestamping:RequestsPerMinute", "-1");
+            builder.UseSetting("AllowedHosts", "not-localhost.invalid");
+            builder.ConfigureServices(services => services.AddSingleton<IStartupFilter, ServerFactory.TestClientAddressFilter>());
+        });
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            BaseAddress = new Uri("https://localhost")
+        });
+        using var response = await client.GetAsync("/");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.True(factory.Services.GetRequiredService<IOptions<TsaOptions>>().Value.RequestsPerMinute > 0);
+    }
+
     private static ByteArrayContent Query(byte[]? bytes = null)
     {
         var content = new ByteArrayContent(bytes ?? Rfc3161TimestampRequest.CreateFromData(
@@ -108,60 +116,115 @@ public sealed class HttpTests
     }
 
     [Fact]
-    public async Task HomeAndLivenessAreAnonymousButAdminRequiresLogin()
+    public async Task HomeAndLivenessAreAnonymousAndAdministrationIsRemoved()
     {
         using var factory = new ServerFactory();
         using var client = factory.Client();
+        client.DefaultRequestHeaders.AcceptLanguage.ParseAdd("de-DE");
         var home = await client.GetStringAsync("/");
         Assert.Contains("POST /tsa", home);
         Assert.Contains("--data-binary \"@request.tsq\"", home);
+        Assert.Contains("CN=Test TSA", home);
+        Assert.Contains(factory.Signer.Certificate.Thumbprint, home);
+        Assert.Contains("NotAfter (UTC)", home);
+        Assert.Contains(TestSettings.Policy, home);
+        Assert.Contains("signtool timestamp /tr http://localhost:5167/tsa /td SHA256", home);
+        Assert.Contains("Version " + typeof(Program).Assembly
+            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion, home);
+        Assert.Contains("<footer", home);
+        Assert.Contains("src=\"/images/yeti-logo.png\"", home);
+        Assert.DoesNotContain("privater Schluessel", home);
+        using var logo = await client.GetAsync("/images/yeti-logo.png");
+        Assert.Equal(HttpStatusCode.OK, logo.StatusCode);
+        Assert.Equal("image/png", logo.Content.Headers.ContentType!.MediaType);
+        using var page = await client.GetAsync("/");
+        Assert.Contains("img-src 'self'", page.Headers.GetValues("Content-Security-Policy").Single());
+        Assert.DoesNotContain("Entra", home);
+        Assert.DoesNotContain("href=\"/Admin\"", home);
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/health/live")).StatusCode);
-        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/Admin")).StatusCode);
-        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await client.GetAsync("/login")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/Admin")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/login")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/denied")).StatusCode);
     }
 
     [Theory]
-    [InlineData("Owner", HttpStatusCode.OK)]
-    [InlineData("Contributor", HttpStatusCode.OK)]
-    [InlineData("Reader", HttpStatusCode.Forbidden)]
-    [InlineData("owner", HttpStatusCode.Forbidden)]
-    public async Task OnlyAssignedAdminRolesHaveAccess(string role, HttpStatusCode expected)
+    [InlineData("de", "Eine TSA-Policy ist nicht konfiguriert.", "TSA-Zertifikatsinformationen sind derzeit nicht verfuegbar.")]
+    [InlineData("en", "No TSA policy is configured.", "TSA certificate information is currently unavailable.")]
+    public async Task HomeReportsMissingPolicyAndCertificateWithoutLeakingConfiguration(
+        string language, string policyMessage, string certificateMessage)
     {
         using var factory = new ServerFactory();
-        using var client = factory.Client(role);
-        Assert.Equal(expected, (await client.GetAsync("/Admin")).StatusCode);
-        Assert.Equal(0, factory.Signer.SignatureCount);
-    }
-
-    [Fact]
-    public async Task AdminPostRequiresAntiforgeryToken()
-    {
-        using var factory = new ServerFactory();
-        using var client = factory.Client("Owner");
-        using var response = await client.PostAsync("/Admin?handler=Check",
-            new FormUrlEncodedContent([]));
-        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        Assert.Equal(0, factory.Signer.SignatureCount);
+        factory.Signer.CertificateUnavailable = true;
+        using var configured = factory.WithWebHostBuilder(builder =>
+            builder.ConfigureAppConfiguration((_, configuration) =>
+                configuration.AddInMemoryCollection(new Dictionary<string, string?> { ["Timestamping:PolicyOid"] = "" })));
+        using var client = configured.CreateClient();
+        client.DefaultRequestHeaders.AcceptLanguage.ParseAdd(language);
+        var home = await client.GetStringAsync("/");
+        Assert.Contains(policyMessage, home);
+        Assert.Contains(certificateMessage, home);
+        Assert.DoesNotContain("sensitive certificate configuration", home);
+        Assert.DoesNotContain(TestSettings.Policy, home);
     }
 
     [Theory]
-    [InlineData("Owner")]
-    [InlineData("Contributor")]
-    public async Task AdminCanRunRealSigningCheckWithAntiforgery(string role)
+    [InlineData("de", "de")]
+    [InlineData("de-DE,de;q=0.9,en;q=0.8", "de")]
+    [InlineData("de-AT", "de")]
+    [InlineData("DE-ch", "de")]
+    [InlineData("en-US,en;q=0.9,de;q=0.8", "en")]
+    [InlineData("fr-FR,de;q=0.8", "en")]
+    [InlineData("en;q=0.8,de-DE;q=1", "de")]
+    [InlineData("de;q=0,en;q=1", "en")]
+    [InlineData("de;q=0", "en")]
+    [InlineData("de;q=invalid", "en")]
+    [InlineData("de-DE,en;q=invalid", "en")]
+    [InlineData("", "en")]
+    public async Task HomeUsesPreferredBrowserLanguageAndDefaultsToEnglish(string acceptLanguage, string language)
     {
         using var factory = new ServerFactory();
-        using var client = factory.Client(role);
-        var html = await client.GetStringAsync("/Admin");
-        var token = Regex.Match(html, "name=\"__RequestVerificationToken\"[^>]*value=\"([^\"]+)\"");
-        Assert.True(token.Success);
-        using var response = await client.PostAsync("/Admin?handler=Check",
-            new FormUrlEncodedContent(new Dictionary<string, string>
-            {
-                ["__RequestVerificationToken"] = WebUtility.HtmlDecode(token.Groups[1].Value)
-            }));
+        using var client = factory.Client();
+        if (acceptLanguage.Length > 0)
+            client.DefaultRequestHeaders.TryAddWithoutValidation("Accept-Language", acceptLanguage);
+        var overrideLanguage = language == "de" ? "en" : "de";
+        client.DefaultRequestHeaders.Add("Cookie", $".AspNetCore.Culture=c={overrideLanguage}|uic={overrideLanguage}");
+        using var response = await client.GetAsync($"/?culture={overrideLanguage}&ui-culture={overrideLanguage}");
+        var home = await response.Content.ReadAsStringAsync();
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Contains("erfolgreich", await response.Content.ReadAsStringAsync());
-        Assert.Equal(1, factory.Signer.SignatureCount);
+        Assert.Contains($"<html lang=\"{language}\">", home);
+        Assert.Equal(language, response.Content.Headers.ContentLanguage.Single());
+        Assert.Contains("Accept-Language", response.Headers.Vary);
+        Assert.Contains(TestSettings.Policy, home);
+        Assert.Contains(factory.Signer.Certificate.Thumbprint, home);
+        Assert.Contains("src=\"/images/yeti-logo.png\"", home);
+        if (language == "de")
+        {
+            Assert.Contains("Zeitstempel anfordern. Ohne Benutzerkonto.", home);
+            Assert.Contains("TSA-Policy und Datenschutz", home);
+            Assert.Contains("Seriennummer", home);
+            Assert.Contains("https://DEIN-HOST/tsa", home);
+            Assert.DoesNotContain("Request timestamps. No user account required.", home);
+        }
+        else
+        {
+            Assert.Contains("Request timestamps. No user account required.", home);
+            Assert.Contains("TSA policy and data protection", home);
+            Assert.Contains("Serial number", home);
+            Assert.Contains("https://YOUR-HOST/tsa", home);
+            Assert.DoesNotContain("Zeitstempel anfordern.", home);
+        }
+    }
+
+    [Theory]
+    [InlineData("/Admin?handler=Check")]
+    [InlineData("/Admin?handler=Logout")]
+    public async Task RemovedAdminActionsCannotSign(string path)
+    {
+        using var factory = new ServerFactory();
+        using var client = factory.Client();
+        using var response = await client.PostAsync(path, new FormUrlEncodedContent([]));
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Equal(0, factory.Signer.SignatureCount);
     }
 
     [Fact]
@@ -200,10 +263,12 @@ public sealed class HttpTests
     public async Task RateLimiterCapsAnonymousSigning()
     {
         using var factory = new ServerFactory(2);
-        using var client = factory.Client();
-        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tsa", Query())).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tsa", Query())).StatusCode);
-        Assert.Equal(HttpStatusCode.TooManyRequests, (await client.PostAsync("/tsa", Query())).StatusCode);
+        using var first = factory.Client("192.0.2.1");
+        using var second = factory.Client("192.0.2.2");
+        using var third = factory.Client("192.0.2.3");
+        Assert.Equal(HttpStatusCode.OK, (await first.PostAsync("/tsa", Query())).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await second.PostAsync("/tsa", Query())).StatusCode);
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await third.PostAsync("/tsa", Query())).StatusCode);
         Assert.Equal(2, factory.Signer.SignatureCount);
     }
 
@@ -217,6 +282,50 @@ public sealed class HttpTests
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal(TimestampAuthority.Reject(25, "Timestamp signing is unavailable."),
             await response.Content.ReadAsByteArrayAsync());
+    }
+
+    [Fact]
+    public async Task FailedRequestsTriggerClientCooldownAndForwardedHeadersCannotBypassIt()
+    {
+        using var factory = new ServerFactory();
+        using var client = factory.Client("192.0.2.1");
+        using var invalid = await client.PostAsync("/tsa", new StringContent("invalid content type"));
+        Assert.Equal(HttpStatusCode.UnsupportedMediaType, invalid.StatusCode);
+        client.DefaultRequestHeaders.Add("X-Forwarded-For", "192.0.2.99");
+        using var blocked = await client.PostAsync("/tsa", Query());
+        Assert.Equal(HttpStatusCode.TooManyRequests, blocked.StatusCode);
+        Assert.NotNull(blocked.Headers.RetryAfter);
+        Assert.Equal(0, factory.Signer.SignatureCount);
+        using var other = factory.Client("192.0.2.2");
+        using var allowed = await other.PostAsync("/tsa", Query());
+        Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
+        Assert.Equal(1, factory.Signer.SignatureCount);
+    }
+
+    [Fact]
+    public async Task IpBansCoverAllRoutesAndDoNotConsumeGlobalSigningCapacity()
+    {
+        using var factory = new ServerFactory(1);
+        using var configured = factory.WithWebHostBuilder(builder =>
+            builder.ConfigureAppConfiguration((_, configuration) =>
+                configuration.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["Timestamping:BannedIpAddressesOrRanges:0"] = "192.0.2.0/24"
+                })));
+        using var banned = configured.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            BaseAddress = new Uri("https://localhost")
+        });
+        banned.DefaultRequestHeaders.Add("X-Test-Client-IP", "192.0.2.1");
+        foreach (var path in new[] { "/", "/health/live", "/site.css", "/images/yeti-logo.png" })
+            Assert.Equal(HttpStatusCode.Forbidden, (await banned.GetAsync(path)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await banned.PostAsync("/tsa", Query())).StatusCode);
+        using var allowed = configured.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            BaseAddress = new Uri("https://localhost")
+        });
+        allowed.DefaultRequestHeaders.Add("X-Test-Client-IP", "198.51.100.1");
+        Assert.Equal(HttpStatusCode.OK, (await allowed.PostAsync("/tsa", Query())).StatusCode);
     }
 
     private sealed class UnknownLengthContent(byte[] bytes) : HttpContent

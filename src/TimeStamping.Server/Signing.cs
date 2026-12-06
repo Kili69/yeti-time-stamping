@@ -1,8 +1,5 @@
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
-using Azure.Identity;
-using Azure.Security.KeyVault.Certificates;
-using Azure.Security.KeyVault.Keys.Cryptography;
 using Microsoft.Extensions.Options;
 
 namespace TimeStamping.Server;
@@ -13,15 +10,12 @@ public interface ITimestampSigner
     Task<byte[]> SignDigestAsync(byte[] digest, CancellationToken cancellationToken);
 }
 
-public sealed class KeyVaultTimestampSigner : ITimestampSigner, IDisposable
+public sealed class CertificateStoreTimestampSigner : ITimestampSigner, IDisposable
 {
     private readonly TsaOptions options;
-    private readonly DefaultAzureCredential credential = new();
     private readonly SemaphoreSlim gate = new(1, 1);
     private X509Certificate2? certificate;
-    private CryptographyClient? cryptography;
-
-    public KeyVaultTimestampSigner(IOptions<TsaOptions> options)
+    public CertificateStoreTimestampSigner(IOptions<TsaOptions> options)
     {
         this.options = options.Value;
     }
@@ -31,28 +25,42 @@ public sealed class KeyVaultTimestampSigner : ITimestampSigner, IDisposable
         await gate.WaitAsync(cancellationToken);
         try
         {
+            if (!OperatingSystem.IsWindows())
+                throw new InvalidOperationException("TSA signing requires the Windows certificate store.");
             if (certificate is not null)
+            {
+                CertificateRules.Validate(certificate, DateTimeOffset.UtcNow);
                 return certificate;
+            }
+            if (options.CertificateThumbprint.Length != 40 ||
+                !options.CertificateThumbprint.All(char.IsAsciiHexDigit) ||
+                string.IsNullOrWhiteSpace(options.CertificateStoreName) ||
+                !Enum.IsDefined(options.CertificateStoreLocation))
+                throw new InvalidOperationException("Configure a certificate thumbprint, store name and valid store location.");
 
-            if (!Uri.TryCreate(options.VaultUri, UriKind.Absolute, out var vault) ||
-                vault.Scheme != Uri.UriSchemeHttps || !string.IsNullOrEmpty(vault.UserInfo) ||
-                string.IsNullOrWhiteSpace(options.CertificateName) ||
-                string.IsNullOrWhiteSpace(options.CertificateVersion))
-                throw new InvalidOperationException("Configure an HTTPS vault URI, certificate name and pinned certificate version.");
-
-            var client = new CertificateClient(vault, credential);
-            var response = await client.GetCertificateAsync(options.CertificateName, cancellationToken);
-            var bundle = response.Value;
-            if (bundle.Properties.Version != options.CertificateVersion || bundle.Policy?.Exportable != false)
-                throw new InvalidOperationException("Pin the current certificate version and set its Key Vault policy to non-exportable.");
-            if (bundle.KeyId is null || bundle.KeyId.Host != vault.Host)
-                throw new InvalidOperationException("The certificate must reference a key in the configured vault.");
-
-            using var candidate = X509CertificateLoader.LoadCertificate(bundle.Cer);
-            CertificateRules.Validate(candidate, DateTimeOffset.UtcNow);
-            cryptography = new CryptographyClient(bundle.KeyId, credential);
-            certificate = X509CertificateLoader.LoadCertificate(bundle.Cer);
-            return certificate;
+            using var store = new X509Store(options.CertificateStoreName, options.CertificateStoreLocation);
+            store.Open(OpenFlags.ReadOnly | OpenFlags.OpenExistingOnly);
+            var certificates = store.Certificates;
+            try
+            {
+                var matches = certificates.Cast<X509Certificate2>().Where(candidate =>
+                    string.Equals(candidate.Thumbprint, options.CertificateThumbprint,
+                        StringComparison.OrdinalIgnoreCase)).ToArray();
+                if (matches.Length != 1)
+                    throw new InvalidOperationException("The configured TSA certificate must exist exactly once in the certificate store.");
+                var candidate = matches[0];
+                CertificateRules.Validate(candidate, DateTimeOffset.UtcNow);
+                using var key = candidate.GetRSAPrivateKey();
+                if (key is null)
+                    throw new InvalidOperationException("The TSA certificate requires an accessible private RSA key.");
+                certificate = new X509Certificate2(candidate);
+                return certificate;
+            }
+            finally
+            {
+                foreach (var candidate in certificates)
+                    candidate.Dispose();
+            }
         }
         finally
         {
@@ -62,9 +70,12 @@ public sealed class KeyVaultTimestampSigner : ITimestampSigner, IDisposable
 
     public async Task<byte[]> SignDigestAsync(byte[] digest, CancellationToken cancellationToken)
     {
-        await GetCertificateAsync(cancellationToken);
-        var result = await cryptography!.SignAsync(SignatureAlgorithm.RS256, digest, cancellationToken);
-        return result.Signature;
+        var signingCertificate = await GetCertificateAsync(cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        using var key = signingCertificate.GetRSAPrivateKey();
+        if (key is null)
+            throw new InvalidOperationException("The TSA certificate requires an accessible private RSA key.");
+        return key.SignHash(digest, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
     }
 
     public void Dispose()

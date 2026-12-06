@@ -23,6 +23,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\TimeStamping.Server\TimeStamping.Server.csproj" />
+    <ProjectReference Include="..\..\src\TimeStamping.ClockMonitor\TimeStamping.ClockMonitor.csproj" />
   </ItemGroup>
 
 </Project>

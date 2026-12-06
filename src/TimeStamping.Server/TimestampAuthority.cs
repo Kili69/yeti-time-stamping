@@ -44,7 +44,7 @@ public sealed class TimestampAuthority(ITimestampSigner signer, ITimestampClock 
         var signature = await signer.SignDigestAsync(digest, cancellationToken);
         using var publicKey = certificate.GetRSAPublicKey();
         if (publicKey is null || !publicKey.VerifyHash(digest, signature, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1))
-            throw new CryptographicException("Key Vault signature does not match the configured TSA certificate.");
+            throw new CryptographicException("Signature does not match the configured TSA certificate.");
 
         var response = new AsnWriter(AsnEncodingRules.DER);
         using (response.PushSequence())

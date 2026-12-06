@@ -1,7 +1,15 @@
 <Project>
   <PropertyGroup>
+    <VersionMajor>1</VersionMajor>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <NuGetAudit>true</NuGetAudit>
     <NuGetAuditMode>all</NuGetAuditMode>
+  </PropertyGroup>
+  <PropertyGroup>
+    <VersionComponent Condition="'$(MSBuildProjectName)' == 'TimeStamping.Server'">server</VersionComponent>
+    <VersionComponent Condition="'$(MSBuildProjectName)' == 'TimeStamping.ClockMonitor'">clock-monitor</VersionComponent>
+    <BuildCounter Condition="'$(BuildCounter)' == '' and '$(VersionComponent)' == 'server'">$(ServerBuildCounter)</BuildCounter>
+    <BuildCounter Condition="'$(BuildCounter)' == '' and '$(VersionComponent)' == 'clock-monitor'">$(MonitorBuildCounter)</BuildCounter>
   </PropertyGroup>
 </Project>

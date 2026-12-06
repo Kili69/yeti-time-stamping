@@ -7,13 +7,15 @@ namespace TimeStamping.Tests;
 
 public sealed class TestSigner : ITimestampSigner, IDisposable
 {
-    private readonly RSA rsa = RSA.Create(2048);
+    private readonly RSA rsa;
     public X509Certificate2 Certificate { get; }
     public bool ReturnInvalidSignature { get; set; }
+    public bool CertificateUnavailable { get; set; }
     public int SignatureCount { get; private set; }
 
-    public TestSigner()
+    public TestSigner(RSA? key = null)
     {
+        rsa = key ?? RSA.Create(2048);
         var request = new CertificateRequest("CN=Test TSA", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
         request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(
             new OidCollection { new(CertificateRules.TimestampingEku) }, true));
@@ -22,7 +24,9 @@ public sealed class TestSigner : ITimestampSigner, IDisposable
         Certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
     }
 
-    public Task<X509Certificate2> GetCertificateAsync(CancellationToken cancellationToken) => Task.FromResult(Certificate);
+    public Task<X509Certificate2> GetCertificateAsync(CancellationToken cancellationToken) => CertificateUnavailable
+        ? throw new InvalidOperationException("sensitive certificate configuration")
+        : Task.FromResult(Certificate);
 
     public Task<byte[]> SignDigestAsync(byte[] digest, CancellationToken cancellationToken)
     {

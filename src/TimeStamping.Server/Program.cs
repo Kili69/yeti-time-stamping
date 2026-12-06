@@ -1,74 +1,68 @@
 using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Threading.RateLimiting;
-using Azure;
-using Azure.Identity;
-using Microsoft.AspNetCore.Authentication;
-using Microsoft.AspNetCore.Authentication.Cookies;
-using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.Localization;
 using Microsoft.AspNetCore.RateLimiting;
-using Microsoft.IdentityModel.Protocols.OpenIdConnect;
+using Microsoft.Extensions.Hosting.WindowsServices;
+using Microsoft.Extensions.Options;
+using Microsoft.Net.Http.Headers;
 using TimeStamping.Server;
 
-var builder = WebApplication.CreateBuilder(args);
+var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+{
+    Args = args,
+    ContentRootPath = WindowsServiceHelpers.IsWindowsService() ? AppContext.BaseDirectory : null
+});
+builder.Configuration.Sources.Clear();
+builder.Configuration.SetBasePath(builder.Environment.ContentRootPath)
+    .AddJsonFile("appsettings.json", optional: false, reloadOnChange: false);
+builder.Services.AddWindowsService(options => options.ServiceName = "TimeStamping.Server");
+X509Certificate2? tlsCertificate = null;
+builder.Services.AddOptions<WebServerOptions>().BindConfiguration(WebServerOptions.Section)
+    .Validate(WebServerOptions.IsValid, "Configure WebServer.Protocol (https/http), a valid IP address, port and optional TLS thumbprint.")
+    .ValidateOnStart();
 builder.Services.AddOptions<TsaOptions>().BindConfiguration(TsaOptions.Section)
     .Validate(options => options.RequestsPerMinute > 0 &&
         options.ClockAttestationMaxAgeSeconds is > 0 and <= 3600 &&
         options.MaximumClockOffsetMilliseconds is >= 0 and <= 60000,
         "Invalid rate limit or clock thresholds.").ValidateOnStart();
+builder.Services.AddOptions<TsaOptions>()
+    .Validate(options => options.ClientRequestIntervalSeconds is >= 1 and <= 3600 &&
+        options.BannedIpAddressesOrRanges is not null &&
+        options.BannedIpAddressesOrRanges.All(ClientRequestProtection.IpBan.IsValid),
+        "Configure a client interval between 1 and 3600 seconds and valid IP addresses or canonical CIDR bans.");
 builder.Services.AddSingleton(TimeProvider.System);
-builder.Services.AddSingleton<ITimestampSigner, KeyVaultTimestampSigner>();
+builder.Services.AddSingleton<ITimestampSigner, CertificateStoreTimestampSigner>();
 builder.Services.AddSingleton<ITimestampClock, AttestedClock>();
 builder.Services.AddSingleton<TimestampAuthority>();
 builder.Services.AddSingleton<ServiceCounters>();
+builder.Services.AddSingleton<ClientRequestProtection>();
 builder.Services.AddProblemDetails();
-builder.Services.AddAntiforgery(options =>
+builder.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+builder.Services.AddRazorPages().AddViewLocalization();
+builder.Services.Configure<RequestLocalizationOptions>(options =>
 {
-    options.Cookie.Name = "__Host-TimeStamping.Antiforgery";
-    options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
-    options.Cookie.HttpOnly = true;
-});
-builder.Services.AddRazorPages(options => options.Conventions.AuthorizeFolder("/Admin", "Administrator"));
-
-var authentication = builder.Services.AddAuthentication(options =>
-{
-    options.DefaultScheme = CookieAuthenticationDefaults.AuthenticationScheme;
-    options.DefaultChallengeScheme = CookieAuthenticationDefaults.AuthenticationScheme;
-});
-authentication.AddCookie(options =>
-{
-    options.LoginPath = "/login";
-    options.AccessDeniedPath = "/denied";
-    options.Cookie.Name = "__Host-TimeStamping.Admin";
-    options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
-    options.Cookie.HttpOnly = true;
-    options.Cookie.SameSite = SameSiteMode.Lax;
-    options.ExpireTimeSpan = TimeSpan.FromMinutes(30);
-    options.SlidingExpiration = false;
-});
-var tenantId = builder.Configuration["Entra:TenantId"];
-var clientId = builder.Configuration["Entra:ClientId"];
-var clientSecret = builder.Configuration["Entra:ClientSecret"];
-var entraConfigured = Guid.TryParse(tenantId, out _) &&
-    Guid.TryParse(clientId, out _) && !string.IsNullOrWhiteSpace(clientSecret);
-if (entraConfigured)
-{
-    authentication.AddOpenIdConnect(options =>
+    options.SetDefaultCulture("en").AddSupportedCultures("en", "de").AddSupportedUICultures("en", "de");
+    options.RequestCultureProviders = [new CustomRequestCultureProvider(context =>
     {
-        options.Authority = $"https://login.microsoftonline.com/{tenantId}/v2.0";
-        options.ClientId = clientId;
-        options.ClientSecret = clientSecret;
-        options.ResponseType = OpenIdConnectResponseType.Code;
-        options.UsePkce = true;
-        options.SaveTokens = false;
-        options.MapInboundClaims = false;
-        options.TokenValidationParameters.NameClaimType = "name";
-        options.TokenValidationParameters.RoleClaimType = "roles";
-        options.TokenValidationParameters.ValidateIssuer = true;
-    });
-}
-builder.Services.AddAuthorization(options => options.AddPolicy("Administrator",
-    policy => policy.RequireAuthenticatedUser().RequireRole("Owner", "Contributor")));
+        var language = "en";
+        if (StringWithQualityHeaderValue.TryParseStrictList([context.Request.Headers.AcceptLanguage.ToString()], out var preferences))
+        {
+            var preferred = preferences.Where(value => (value.Quality ?? 1) > 0)
+                .OrderByDescending(value => value.Quality ?? 1).FirstOrDefault()?.Value.Value;
+            if (string.Equals(preferred, "de", StringComparison.OrdinalIgnoreCase) ||
+                preferred?.StartsWith("de-", StringComparison.OrdinalIgnoreCase) == true)
+                language = "de";
+        }
+        else if (context.Request.Headers.AcceptLanguage.Count > 0)
+        {
+            context.RequestServices.GetRequiredService<ILogger<Program>>()
+                .LogWarning("Invalid Accept-Language header; the page will use English.");
+        }
+        return Task.FromResult<ProviderCultureResult?>(new ProviderCultureResult(language));
+    })];
+});
 builder.Services.AddRateLimiter(options =>
 {
     var rateLimit = builder.Configuration.GetValue<int?>("Timestamping:RequestsPerMinute") ?? 60;
@@ -81,32 +75,78 @@ builder.Services.AddRateLimiter(options =>
         limiter.AutoReplenishment = true;
     });
 });
-builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = TsaOptions.MaximumRequestBytes);
+builder.WebHost.ConfigureKestrel(options =>
+{
+    options.Limits.MaxRequestBodySize = TsaOptions.MaximumRequestBytes;
+    var web = options.ApplicationServices.GetRequiredService<IOptions<WebServerOptions>>().Value;
+    if (!web.UseHttp)
+    {
+        tlsCertificate = TlsCertificateLoader.Load(web.CertificateThumbprint);
+        options.ApplicationServices.GetRequiredService<ILogger<Program>>()
+            .LogInformation("Using TLS certificate {Thumbprint}, valid until {NotAfterUtc}.",
+                tlsCertificate.Thumbprint, tlsCertificate.NotAfter.ToUniversalTime());
+    }
+    web.ConfigureEndpoints(options, tlsCertificate);
+});
 
 var app = builder.Build();
+app.Lifetime.ApplicationStopped.Register(() => tlsCertificate?.Dispose());
 app.UseExceptionHandler();
 app.Use(async (context, next) =>
 {
     context.Response.Headers.CacheControl = "no-store";
     context.Response.Headers.XContentTypeOptions = "nosniff";
     context.Response.Headers["Content-Security-Policy"] =
-        "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+        "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
     context.Response.Headers["Referrer-Policy"] = "no-referrer";
     await next();
 });
 if (!app.Environment.IsDevelopment())
     app.UseHsts();
-app.UseStaticFiles();
+app.UseRequestLocalization();
 app.UseRouting();
+app.Use(async (context, next) =>
+{
+    var protection = context.RequestServices.GetRequiredService<ClientRequestProtection>();
+    var address = context.Connection.RemoteIpAddress;
+    if (address is null)
+    {
+        app.Logger.LogError("Request rejected because the connection has no source IP address.");
+        context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+        return;
+    }
+    if (protection.IsBanned(address))
+    {
+        context.Response.StatusCode = StatusCodes.Status403Forbidden;
+        return;
+    }
+    if (!context.Request.Path.Equals("/tsa", StringComparison.OrdinalIgnoreCase))
+    {
+        await next();
+        return;
+    }
+    var admission = protection.TryEnter(address);
+    if (!admission.Allowed)
+    {
+        if (admission.CapacityExhausted)
+            app.Logger.LogWarning("Client admission capacity is exhausted.");
+        context.Response.StatusCode = admission.CapacityExhausted
+            ? StatusCodes.Status503ServiceUnavailable : StatusCodes.Status429TooManyRequests;
+        context.Response.Headers.RetryAfter = admission.RetryAfterSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return;
+    }
+    try
+    {
+        await next();
+    }
+    finally
+    {
+        protection.Complete(address);
+    }
+});
+app.UseStaticFiles();
 app.UseRateLimiter();
-app.UseAuthentication();
-app.UseAuthorization();
 app.MapGet("/health/live", () => Results.Ok(new { status = "alive" })).AllowAnonymous();
-app.MapGet("/login", () => entraConfigured
-    ? Results.Challenge(new AuthenticationProperties { RedirectUri = "/Admin" },
-        [OpenIdConnectDefaults.AuthenticationScheme])
-    : Results.Problem(statusCode: 503, title: "Microsoft Entra administration is not configured."));
-app.MapGet("/denied", () => Results.Problem(statusCode: 403, title: "Owner or Contributor role required."));
 app.MapPost("/tsa", async (HttpContext context, TimestampAuthority authority,
     ServiceCounters counters, ILogger<Program> logger) =>
 {
@@ -145,8 +185,8 @@ app.MapPost("/tsa", async (HttpContext context, TimestampAuthority authority,
     {
         return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
     }
-    catch (Exception exception) when (exception is RequestFailedException or AuthenticationFailedException
-        or InvalidOperationException or CryptographicException)
+    catch (Exception exception) when (exception is InvalidOperationException or CryptographicException
+        or UnauthorizedAccessException or System.Security.SecurityException)
     {
         counters.RecordRejected();
         logger.LogError(exception, "Timestamp signing failed.");

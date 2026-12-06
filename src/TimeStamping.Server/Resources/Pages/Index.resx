@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <data name="Lead" xml:space="preserve"><value>Request timestamps. No user account required.</value></data>
+  <data name="CertificateAndInterface" xml:space="preserve"><value>TSA certificate and timestamp interface</value></data>
+  <data name="CertificateInformation" xml:space="preserve"><value>Certificate information</value></data>
+  <data name="Subject" xml:space="preserve"><value>Subject</value></data>
+  <data name="Issuer" xml:space="preserve"><value>Issuer</value></data>
+  <data name="SerialNumber" xml:space="preserve"><value>Serial number</value></data>
+  <data name="Thumbprint" xml:space="preserve"><value>Thumbprint (SHA-1)</value></data>
+  <data name="Fingerprint" xml:space="preserve"><value>Fingerprint (SHA-256)</value></data>
+  <data name="KeyAlgorithm" xml:space="preserve"><value>Key algorithm</value></data>
+  <data name="Bits" xml:space="preserve"><value>bits</value></data>
+  <data name="KeyPurpose" xml:space="preserve"><value>Key purpose</value></data>
+  <data name="TimeStamping" xml:space="preserve"><value>Time Stamping</value></data>
+  <data name="CertificateUnavailable" xml:space="preserve"><value>TSA certificate information is currently unavailable. Details are recorded in the server log.</value></data>
+  <data name="RfcInterface" xml:space="preserve"><value>RFC 3161 interface</value></data>
+  <data name="RequestInstructionsPrefix" xml:space="preserve"><value>Send a binary RFC 3161 request to</value></data>
+  <data name="RequestInstructionsSuffix" xml:space="preserve"><value>Your documents remain with you: the service processes only their hashes.</value></data>
+  <data name="Request" xml:space="preserve"><value>Request</value></data>
+  <data name="Response" xml:space="preserve"><value>Response</value></data>
+  <data name="HashAlgorithms" xml:space="preserve"><value>Hash algorithms</value></data>
+  <data name="SignatureAlgorithm" xml:space="preserve"><value>Signature algorithm</value></data>
+  <data name="OpenSslExample" xml:space="preserve"><value>OpenSSL and curl example</value></data>
+  <data name="HostPlaceholder" xml:space="preserve"><value>YOUR-HOST</value></data>
+  <data name="DocumentPlaceholder" xml:space="preserve"><value>document.pdf</value></data>
+  <data name="SignToolExample" xml:space="preserve"><value>Windows SignTool: timestamp an already signed script</value></data>
+  <data name="SignToolInstructions" xml:space="preserve"><value>For scripts already signed with Authenticode. SignTool is included in the Windows SDK. This example uses only the local HTTP test endpoint, which must be explicitly enabled with WebServer.Protocol=http and WebServer.Port=5167.</value></data>
+  <data name="ScriptPlaceholder" xml:space="preserve"><value>script.signed.ps1</value></data>
+  <data name="IssuanceRequirements" xml:space="preserve"><value>The service does not issue timestamps without a configured TSA identity and a current time synchronization check. A signature alone does not establish public trust or qualified trust-service status.</value></data>
+  <data name="PolicyAndPrivacy" xml:space="preserve"><value>TSA policy and data protection</value></data>
+  <data name="TsaDescription" xml:space="preserve"><value>This server operates as a Time Stamping Authority (TSA), providing cryptographically signed timestamps in accordance with RFC 3161 and RFC 5816.</value></data>
+  <data name="PolicyPrefix" xml:space="preserve"><value>Issued timestamps are assigned to the configured TSA policy identified by OID</value></data>
+  <data name="PolicySuffix" xml:space="preserve"><value>. The OID identifies the applied policy; it does not, by itself, demonstrate compliance with its requirements.</value></data>
+  <data name="PolicyMissing" xml:space="preserve"><value>No TSA policy is configured. Timestamp issuance is disabled.</value></data>
+  <data name="PrivacyDescription" xml:space="preserve"><value>No user account is required to use the timestamp interface. The application processes only submitted hashes; documents are not transmitted. Request hashes are neither stored nor logged by the application. Network and hosting infrastructure may collect connection data. To prevent abuse, the server temporarily processes source IP addresses in memory and checks them against configured IP bans. The operator is responsible for defining and publishing the TSA policy, verifying its requirements, and providing data protection information and retention periods.</value></data>
+  <data name="LogoAlt" xml:space="preserve"><value>Yeti logo</value></data>
+  <data name="Version" xml:space="preserve"><value>Version</value></data>
+</root>

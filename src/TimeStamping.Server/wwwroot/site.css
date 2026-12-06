@@ -12,4 +12,7 @@ dd { margin: 0; overflow-wrap: anywhere; }
 dt { font-weight: bold; }
 pre { overflow-x: auto; background: #101927; padding: 1rem; border-radius: 6px; }
 button, .button { display: inline-block; background: #a7d6ff; color: #101927; padding: .8rem 1.2rem; border: 0; border-radius: 6px; font: inherit; font-weight: bold; cursor: pointer; text-decoration: none; }
+.site-footer { display: flex; align-items: center; gap: 1.25rem; max-width: 960px; margin: 0 auto; padding: 1.5rem; border-top: 1px solid #35475d; }
+.footer-logo { flex-shrink: 0; object-fit: contain; }
+.footer-version { margin: .25rem 0 0; color: #90b8df; overflow-wrap: anywhere; }
 @media (max-width: 600px) { dl { grid-template-columns: 1fr; } dd { margin-bottom: .6rem; } }

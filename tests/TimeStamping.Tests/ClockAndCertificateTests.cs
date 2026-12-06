@@ -99,8 +99,134 @@ public sealed class ClockAndCertificateTests
             CertificateRules.Validate(signer.Certificate, DateTimeOffset.UtcNow.AddDays(2)));
     }
 
+    [Fact]
+    public void TlsCannotUseTheTimestampingCertificate()
+    {
+        using var signer = new TestSigner();
+        Assert.Throws<InvalidOperationException>(() =>
+            TlsCertificateLoader.Validate(signer.Certificate, DateTimeOffset.UtcNow));
+    }
+
+    [Fact]
+    public void TlsRequiresItsOwnValidServerAuthenticationCertificateAndPrivateKey()
+    {
+        using var rsa = RSA.Create(2048);
+        var request = new CertificateRequest("CN=tls.example.test", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(new OidCollection { new("1.3.6.1.5.5.7.3.1") }, false));
+        request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
+        using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+        TlsCertificateLoader.Validate(certificate, DateTimeOffset.UtcNow);
+        Assert.Throws<InvalidOperationException>(() => CertificateRules.Validate(certificate, DateTimeOffset.UtcNow));
+        Assert.Throws<InvalidOperationException>(() => TlsCertificateLoader.Validate(certificate, DateTimeOffset.UtcNow.AddDays(2)));
+        using var publicCertificate = X509CertificateLoader.LoadCertificate(certificate.RawData);
+        Assert.Throws<InvalidOperationException>(() => TlsCertificateLoader.Validate(publicCertificate, DateTimeOffset.UtcNow));
+    }
+
+    [WindowsFact]
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    public async Task CertificateStoreSignerIssuesVerifiableTimestamp()
+    {
+        using var key = CngKey.Create(CngAlgorithm.Rsa, $"TimeStamping.Tests.{Guid.NewGuid():N}",
+            new CngKeyCreationParameters
+            {
+                Parameters = { new CngProperty("Length", BitConverter.GetBytes(2048), CngPropertyOptions.None) }
+            });
+        try
+        {
+            using var source = new TestSigner(new RSACng(key));
+            using var store = new X509Store("TimeStamping.Tests", StoreLocation.CurrentUser);
+            store.Open(OpenFlags.ReadWrite);
+            store.Add(source.Certificate);
+            try
+            {
+                var options = Options.Create(new TsaOptions
+                {
+                    CertificateThumbprint = source.Certificate.Thumbprint.ToLowerInvariant(),
+                    CertificateStoreName = "TimeStamping.Tests",
+                    CertificateStoreLocation = StoreLocation.CurrentUser,
+                    PolicyOid = TestSettings.Policy
+                });
+                using var signer = new CertificateStoreTimestampSigner(options);
+                var authority = new TimestampAuthority(signer, new TestClock(), options);
+                var data = "On-prem signing"u8.ToArray();
+                var request = System.Security.Cryptography.Pkcs.Rfc3161TimestampRequest.CreateFromData(
+                    data, HashAlgorithmName.SHA256, requestSignerCertificates: true);
+                var response = await authority.RespondAsync(request.Encode(), default);
+                var token = request.ProcessResponse(response, out _);
+                Assert.True(token.VerifySignatureForData(data, out var certificate));
+                Assert.Equal(source.Certificate.Thumbprint, certificate!.Thumbprint);
+            }
+            finally
+            {
+                store.Remove(source.Certificate);
+            }
+        }
+        finally
+        {
+            key.Delete();
+        }
+    }
+
+    [WindowsFact]
+    public async Task CertificateStoreSignerRejectsCertificateWithoutPrivateKey()
+    {
+        using var source = new TestSigner();
+        using var publicCertificate = X509CertificateLoader.LoadCertificate(source.Certificate.RawData);
+        using var store = new X509Store("TimeStamping.Tests", StoreLocation.CurrentUser);
+        store.Open(OpenFlags.ReadWrite);
+        store.Add(publicCertificate);
+        try
+        {
+            using var signer = new CertificateStoreTimestampSigner(Options.Create(new TsaOptions
+            {
+                CertificateThumbprint = publicCertificate.Thumbprint,
+                CertificateStoreName = "TimeStamping.Tests",
+                CertificateStoreLocation = StoreLocation.CurrentUser
+            }));
+            var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                signer.GetCertificateAsync(default));
+            Assert.Contains("private RSA key", exception.Message);
+        }
+        finally
+        {
+            store.Remove(publicCertificate);
+        }
+    }
+
+    [WindowsFact]
+    public async Task CertificateStoreSignerDoesNotFallBackToAnotherCertificate()
+    {
+        using var source = new TestSigner();
+        using var store = new X509Store("TimeStamping.Tests", StoreLocation.CurrentUser);
+        store.Open(OpenFlags.ReadWrite);
+        store.Add(source.Certificate);
+        try
+        {
+            using var signer = new CertificateStoreTimestampSigner(Options.Create(new TsaOptions
+            {
+                CertificateThumbprint = new string('0', 40),
+                CertificateStoreName = "TimeStamping.Tests",
+                CertificateStoreLocation = StoreLocation.CurrentUser
+            }));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => signer.GetCertificateAsync(default));
+        }
+        finally
+        {
+            store.Remove(source.Certificate);
+        }
+    }
+
     private sealed class FixedTimeProvider(DateTimeOffset now) : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => now;
+    }
+
+    public sealed class WindowsFactAttribute : FactAttribute
+    {
+        public WindowsFactAttribute()
+        {
+            if (!OperatingSystem.IsWindows())
+                Skip = "Requires the Windows certificate store.";
+        }
     }
 }
