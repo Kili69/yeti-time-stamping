@@ -7,8 +7,8 @@
     <NuGetAuditMode>all</NuGetAuditMode>
   </PropertyGroup>
   <PropertyGroup>
-    <VersionComponent Condition="'$(MSBuildProjectName)' == 'TimeStamping.Server'">server</VersionComponent>
-    <VersionComponent Condition="'$(MSBuildProjectName)' == 'TimeStamping.ClockMonitor'">clock-monitor</VersionComponent>
+    <VersionComponent Condition="'$(MSBuildProjectName)' == 'Yeti.TimeStamping.Server'">server</VersionComponent>
+    <VersionComponent Condition="'$(MSBuildProjectName)' == 'Yeti.TimeStamping.ClockMonitor'">clock-monitor</VersionComponent>
     <BuildCounter Condition="'$(BuildCounter)' == '' and '$(VersionComponent)' == 'server'">$(ServerBuildCounter)</BuildCounter>
     <BuildCounter Condition="'$(BuildCounter)' == '' and '$(VersionComponent)' == 'clock-monitor'">$(MonitorBuildCounter)</BuildCounter>
   </PropertyGroup>

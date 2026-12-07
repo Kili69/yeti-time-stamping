@@ -47,7 +47,7 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "10.0.x"
-      - run: dotnet restore TimeStamping.sln
-      - run: dotnet test TimeStamping.sln --configuration Release --no-restore
-      - run: dotnet publish src/TimeStamping.Server --configuration Release --no-build --no-restore --output publish
-      - run: dotnet publish src/TimeStamping.ClockMonitor --configuration Release --no-build --no-restore --output publish-monitor
+      - run: dotnet restore yeti-time-stamping.sln
+      - run: dotnet test yeti-time-stamping.sln --configuration Release --no-restore
+      - run: dotnet publish src/Yeti.TimeStamping.Server --configuration Release --no-build --no-restore --output publish
+      - run: dotnet publish src/Yeti.TimeStamping.ClockMonitor --configuration Release --no-build --no-restore --output publish-monitor

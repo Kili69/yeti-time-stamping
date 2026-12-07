@@ -12,7 +12,7 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $Repository -ne $env:GITHUB_REPOSITORY -o
     throw 'This script requires an authorized GitHub Actions run and its output file.'
 }
 $date = [DateTime]::UtcNow.ToString('yyyyMMdd')
-$temporary = [System.IO.Directory]::CreateTempSubdirectory('TimeStamping.Version.')
+$temporary = [System.IO.Directory]::CreateTempSubdirectory('Yeti.TimeStamping.Version.')
 $previousBranch = $env:VERSION_BUILD_BRANCH
 $env:VERSION_BUILD_BRANCH = $Branch
 
