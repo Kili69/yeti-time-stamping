@@ -1,6 +1,7 @@
 <Project>
   <PropertyGroup>
     <VersionMajor>1</VersionMajor>
+    <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <NuGetAudit>true</NuGetAudit>
@@ -12,4 +13,8 @@
     <BuildCounter Condition="'$(BuildCounter)' == '' and '$(VersionComponent)' == 'server'">$(ServerBuildCounter)</BuildCounter>
     <BuildCounter Condition="'$(BuildCounter)' == '' and '$(VersionComponent)' == 'clock-monitor'">$(MonitorBuildCounter)</BuildCounter>
   </PropertyGroup>
+  <ItemGroup>
+    <None Include="$(MSBuildThisFileDirectory)LICENSE" Link="LICENSE"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

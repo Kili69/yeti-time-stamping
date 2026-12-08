@@ -3,153 +3,171 @@
 
 <#
 .SYNOPSIS
-Installiert oder aktualisiert den yeti-time-stamping-Server und den Clock-Monitor.
+Installs, updates or uninstalls the yeti-time-stamping server and clock monitor.
 .DESCRIPTION
-Das Skript installiert zwei bereits publizierte Windows-Programme als Dienste
-unter NT AUTHORITY\LocalService. Im Programmverzeichnis muessen die Unterordner
-Server und ClockMonitor mit ihren publizierten Dateien vorhanden sein.
-Bei Neuinstallationen mit -NonInteractive ist -PolicyOid Pflicht; alle anderen Skriptparameter sind
-optional. Ohne Angabe gelten die dokumentierten Standardwerte; die
-Installationsvoraussetzungen bleiben Pflicht.
+Installs two published Windows applications as NT AUTHORITY\LocalService services.
+The package directory must contain Server and ClockMonitor subdirectories with
+their published files. New installations with -NonInteractive require -PolicyOid;
+all other parameters are optional and use the documented defaults when omitted.
+Installation prerequisites still apply.
 
-Zuerst werden Administratorrechte, Zertifikate, Zielpfade, Ports und das Paket
-geprueft. Danach werden Programme kopiert, beide appsettings.json geschrieben,
-Dienste registriert und dienstspezifische Zugriffsrechte eingerichtet.
-Der Monitor wird zuerst gestartet. Erst nach einer gueltigen Zeitmessung wird
-der TSA-Server gestartet und sein Web-Endpunkt geprueft.
+Checks administrator rights, certificates, destination paths, ports and package
+contents before copying programs, writing both appsettings.json files, registering
+services and configuring service-specific permissions. Starts the monitor first,
+then starts and verifies the TSA server after a successful clock measurement.
 
-Zertifikate werden ausschliesslich aus LocalMachine\My gelesen. Das Skript
-importiert oder exportiert keine Zertifikate oder privaten Schluessel.
-Sind beide Dienste bereits installiert, wird automatisch ein Update ausgefuehrt.
-Dabei bleiben Konfigurationen, Daten, Dienstregistrierungen und Schluesselrechte
-erhalten. Die bisherigen Programme werden vor dem Austausch gesichert.
-.PARAMETER CertificateThumbprint
-Optionaler Thumbprint des TSA-Signaturzertifikats aus LocalMachine\My; Alias: Thumbprint.
-Erwartet werden 40 hexadezimale Zeichen. Ohne Angabe wird das geeignete Zertifikat
-mit spaetestem Ablaufdatum verwendet; interaktiv wird die Auswahl bestaetigt.
-Auch bei -NonInteractive ist der Parameter optional.
+Reads certificates only from LocalMachine\My. TSA candidates must also have a
+valid chain trusted by the machine, including revocation checks. The script does
+not import or export certificates or private keys.
+When both services already exist, automatically performs an update that preserves
+configuration, data, service registrations and private-key permissions.
+Existing programs are backed up before replacement.
+.PARAMETER Uninstall
+Stops and removes both services, the managed firewall rule, event sources,
+service-specific private-key permissions, programs, configuration, data, logs
+and update backups. Certificates and private keys are never deleted.
+Discovers paths from registered services and installed configuration. If both
+services are already absent, supply -InstallDirectory explicitly for cleanup.
+Does not require a published package, valid certificates or network access.
+Prompts before deletion unless -NonInteractive is specified. Supports -WhatIf.
+.PARAMETER TsaCertificateThumbprint
+Optional TSA signing certificate thumbprint from LocalMachine\My.
+Compatibility aliases: CertificateThumbprint and Thumbprint.
+Requires 40 hexadecimal characters and a trusted machine-context chain.
+When omitted, selects the suitable trusted certificate with the latest expiry
+date and requests confirmation in interactive mode. Optional with -NonInteractive.
 .PARAMETER TlsCertificateThumbprint
-Optionaler Thumbprint des separaten TLS-Webserverzertifikats aus LocalMachine\My.
-Ohne Angabe werden mehrere geeignete Zertifikate interaktiv zur Auswahl
-gestellt; nicht interaktiv wird das mit spaetestem Ablaufdatum verwendet.
-Auch bei -NonInteractive ist der Parameter optional.
-Bei -Http wird dieser Parameter mit einer Warnung ignoriert.
+Optional thumbprint of the separate TLS web server certificate in LocalMachine\My.
+When omitted, offers multiple suitable certificates for interactive selection;
+non-interactive mode selects the one with the latest expiry date.
+Optional with -NonInteractive. Ignored with a warning when -Http is selected.
 .PARAMETER NonInteractive
-Unterdrueckt alle Rueckfragen und Zertifikatsbestaetigungen. Nicht angegebene
-Einstellungen behalten ihre Standardwerte. Ohne Thumbprints werden geeignete
-TSA- und TLS-Zertifikate mit spaetestem Ablaufdatum automatisch ausgewaehlt.
-Bei Neuinstallationen ist eine explizite -PolicyOid erforderlich.
-Updates verwenden die vorhandene Konfiguration ohne weitere Rueckfragen.
+Disables all prompts and certificate confirmations. Omitted settings retain
+their defaults. Without explicit thumbprints, automatically selects suitable
+TSA and TLS certificates with the latest expiry dates.
+New installations require an explicit -PolicyOid.
+Updates use the existing configuration without further prompts.
 .PARAMETER WhatIf
-Prueft die Voraussetzungen und zeigt die geplante Installation, ohne Dateien,
-Dienste, Ereignisquellen oder Zugriffsrechte zu veraendern. Administratorrechte,
-ein publiziertes Paket und geeignete, zugreifbare Zertifikate bleiben erforderlich.
-Mit -NonInteractive entfallen Rueckfragen; -PolicyOid ist nur bei Neuinstallationen Pflicht.
+Checks prerequisites and previews installation without changing application
+files, services, event sources or permissions. Administrator rights, a published
+package and suitable accessible certificates are still required.
+Use -NonInteractive to disable prompts; -PolicyOid is required only for new installations.
 .PARAMETER NtpServer
-Optionale Liste der DNS-Namen oder IP-Adressen der NTP-Quellen.
-Standard: ptbtime1.ptb.de, ptbtime2.ptb.de, ptbtime3.ptb.de, ptbtime4.ptb.de.
-Mit -NtpServer @() ausschliesslich NTS verwenden. Interaktiv: kommagetrennt,
-'-' fuer keine NTP-Quelle. Der Monitor stellt die Systemzeit nicht selbst.
+Optional list of NTP source DNS names or IP addresses.
+Default: ptbtime1.ptb.de, ptbtime2.ptb.de, ptbtime3.ptb.de, ptbtime4.ptb.de.
+Use -NtpServer @() for NTS only. Interactive input is comma-separated;
+'-' disables NTP sources. The monitor does not set the system clock.
 .PARAMETER NtpPort
-Optionaler UDP-Port der NTP-Quellen, 1 bis 65535; Standard: 123.
-Der Wert wird interaktiv abgefragt und in die Monitor-Konfiguration geschrieben.
+Optional NTP source UDP port, 1 through 65535; default: 123.
+Requested interactively and written to the monitor configuration.
 .PARAMETER NtsServer
-Optionale Liste der DNS-Namen oder IP-Adressen der NTS-KE-Quellen.
-Standard: ptbtime1.ptb.de, ptbtime2.ptb.de, ptbtime3.ptb.de, ptbtime4.ptb.de.
-Interaktiv: kommagetrennt, '-' fuer keine NTS-Quelle. NTP und NTS werden parallel
-gemessen. Der NTS-KE-Server bestimmt den authentifizierten NTP-Endpunkt.
+Optional list of NTS-KE source DNS names or IP addresses.
+Default: ptbtime1.ptb.de, ptbtime2.ptb.de, ptbtime3.ptb.de, ptbtime4.ptb.de.
+Interactive input is comma-separated; '-' disables NTS sources. NTP and NTS
+measurements run in parallel. The NTS-KE server selects the authenticated NTP endpoint.
 .PARAMETER NtsPort
-Optionaler TCP-Port fuer NTS-Key-Establishment; Standard: 4460. Erfordert TLS 1.3.
+Optional NTS key establishment TCP port; default: 4460. Requires TLS 1.3.
 .PARAMETER MinimumSources
-Optionale Mindestzahl uebereinstimmender Quellen im Quellenlistenbetrieb; Standard: 2.
+Optional minimum number of agreeing sources in source-list mode; default: 2.
 .PARAMETER MinimumNtsSources
-Optionale Mindestzahl authentifizierter NTS-Quellen; Standard: 0 (kein Zwang).
-Ein einzelner NTP-Server ohne NTS behaelt den bisherigen Einzelquellenbetrieb.
+Optional minimum number of authenticated NTS sources; default: 0 (not required).
+A single NTP server without NTS retains single-source operation.
 .PARAMETER InstallDirectory
-Optionales lokales Installationsverzeichnis; Standard: %ProgramFiles%\yeti-time-stamping.
-Enthaelt anschliessend Server und ClockMonitor. Wird interaktiv abgefragt.
-Bei Neuinstallationen sind vorhandene Verzeichnisse verboten; Laufwerkswurzeln
-und Pfade ueber Junctions sind immer verboten.
-Bei Updates wird der Pfad aus den Diensten ermittelt; eine explizite Angabe muss passen.
+Optional local installation directory; default: %ProgramFiles%\yeti-time-stamping.
+Contains Server and ClockMonitor after installation. Requested interactively.
+New installations require a new directory. Drive roots and paths through
+junctions are never allowed.
+Updates discover the path from the services; an explicit value must match.
 .PARAMETER DataDirectory
-Neues lokales Datenverzeichnis; Standard: %ProgramData%\yeti-time-stamping.
-Hier schreibt nur der Monitor die clock-attestation.json; der Server liest sie.
-Der Pfad darf nicht mit dem Installationsverzeichnis ueberlappen.
+New local data directory; default: %ProgramData%\yeti-time-stamping.
+Only the monitor writes clock-attestation.json; the server has read-only access.
+Also contains the default, separately protected log subdirectories.
+Must not overlap the installation directory.
 .PARAMETER ProgramDirectory
-Optionales Quellverzeichnis des publizierten Pakets mit Server und ClockMonitor.
-Standard ist das Verzeichnis dieses Skripts, nicht das Installationsziel.
-Bei frameworkabhaengigen Paketen werden die installierten .NET-10-Runtimes geprueft.
+Optional published package source directory containing Server and ClockMonitor.
+Defaults to this script's directory, not the installation destination.
+Framework-dependent packages require installed .NET 10 runtimes, which are checked.
 .PARAMETER Http
-Aktiviert ausdruecklich reines HTTP anstelle des standardmaessigen HTTPS.
-Es gibt keinen zusaetzlichen HTTPS-Listener und kein benoetigtes TLS-Zertifikat.
-HTTP verschluesselt den Transport nicht; der Standardport ist dann 80.
+Explicitly selects plain HTTP instead of the default HTTPS.
+No additional HTTPS listener or TLS certificate is required.
+HTTP does not encrypt transport; its default port is 80.
 .PARAMETER Port
-Optionaler TCP-Port fuer das gewaehlte Web-Protokoll, 1 bis 65535; Alias: HttpsPort.
-Ohne Angabe gilt HTTPS 443 beziehungsweise HTTP 80. Interaktiv wird nachgefragt.
-Das installierte Web-Programm lauscht auf allen IPv4-Schnittstellen (0.0.0.0).
+Optional TCP port for the selected web protocol, 1 through 65535; alias: HttpsPort.
+Defaults to HTTPS 443 or HTTP 80. Requested interactively.
+The installed server listens on all available IPv4/IPv6 interfaces.
 .PARAMETER AllowedHosts
-Optionaler HTTP-Hostnamenfilter fuer ASP.NET Core; Standard: * (alle Hostnamen).
-Mehrere Namen werden durch Semikolon getrennt, z.B. tsa.example.test;tsa.local.
-Dies ist ein Host-Header-Filter, keine Firewall- oder Client-IP-Freigabe.
+Optional ASP.NET Core HTTP hostname filter; default: * (all hostnames).
+Separate multiple names with semicolons, for example tsa.example.test;tsa.local.
+This filters Host headers, not firewall access or client IP addresses.
 .PARAMETER PolicyOid
-TSA-Policy-OID, die den Wert aus der publizierten Server-Konfiguration ersetzt.
-Bei -NonInteractive Pflicht; interaktiv optional, dann bleibt die Paket-OID erhalten.
-Erwartet wird eine punktgetrennte OID aus nichtnegativen Dezimalzahlen ohne
-fuehrende Nullen. Die erste Komponente ist 0, 1 oder 2; bei 0/1 darf die zweite
-hoechstens 39 sein. Ihre Vergabe und die Policy-Inhalte verantwortet der Betreiber.
+TSA policy OID replacing the value in the published server configuration.
+Required for non-interactive new installations; optional interactively, retaining
+the package OID when omitted.
+Requires a dotted OID of nonnegative decimal components without leading zeros.
+The first component is 0, 1 or 2; when it is 0 or 1, the second is at most 39.
+The operator is responsible for OID allocation and policy contents.
 .EXAMPLE
 .\Install-YetiTsa.ps1 -ProgramDirectory C:\Packages\yeti-time-stamping
-Installiert interaktiv aus einem separaten Paketverzeichnis.
+Installs interactively from a separate package directory.
 .EXAMPLE
 .\Install-YetiTsa.ps1 -NonInteractive -PolicyOid '1.3.6.1.4.1.55555.1'
-Installiert ohne Rueckfragen mit automatisch ausgewaehlten TSA- und TLS-Zertifikaten.
-Die Beispiel-OID muss durch eine vom Betreiber kontrollierte Policy-OID ersetzt werden.
+Installs without prompts using automatically selected TSA and TLS certificates.
+Replace the example OID with an operator-controlled policy OID.
 .EXAMPLE
-.\Install-YetiTsa.ps1 -NonInteractive -PolicyOid '1.3.6.1.4.1.55555.1' -Thumbprint TSA_THUMBPRINT -TlsCertificateThumbprint TLS_THUMBPRINT
-Installiert ohne Rueckfragen mit festgelegten Zertifikaten und HTTPS-Port 443.
-Die Platzhalter sind durch die tatsaechlichen 40-stelligen Thumbprints zu ersetzen.
+.\Install-YetiTsa.ps1 -NonInteractive -PolicyOid '1.3.6.1.4.1.55555.1' -TsaCertificateThumbprint TSA_THUMBPRINT -TlsCertificateThumbprint TLS_THUMBPRINT
+Installs without prompts using explicit certificates and HTTPS port 443.
+Replace the placeholders with the actual 40-character thumbprints.
 .EXAMPLE
-.\Install-YetiTsa.ps1 -NonInteractive -PolicyOid '1.3.6.1.4.1.55555.1' -Thumbprint TSA_THUMBPRINT -Http -Port 8080
-Installiert ohne TLS auf HTTP-Port 8080; auch hier den TSA-Thumbprint ersetzen.
+.\Install-YetiTsa.ps1 -NonInteractive -PolicyOid '1.3.6.1.4.1.55555.1' -TsaCertificateThumbprint TSA_THUMBPRINT -Http -Port 8080
+Installs without TLS on HTTP port 8080; replace the TSA thumbprint as above.
 .EXAMPLE
-.\Install-YetiTsa.ps1 -NonInteractive -PolicyOid '1.3.6.1.4.1.55555.1' -Thumbprint TSA_THUMBPRINT -NtpServer ntp.example.test -NtsServer nts.example.test
-Installiert mit parallelem NTP/NTS-Quorum: mindestens zwei uebereinstimmende Quellen,
-ohne vorgeschriebenen NTS-Anteil.
+.\Install-YetiTsa.ps1 -NonInteractive -PolicyOid '1.3.6.1.4.1.55555.1' -TsaCertificateThumbprint TSA_THUMBPRINT -NtpServer ntp.example.test -NtsServer nts.example.test
+Installs with a parallel NTP/NTS quorum: at least two agreeing sources,
+with no mandatory NTS portion.
 .EXAMPLE
 .\Install-YetiTsa.ps1 -ProgramDirectory C:\Packages\yeti-time-stamping -WhatIf
-Prueft die Voraussetzungen und zeigt die geplante Installation ohne Aenderungen.
-Auch -WhatIf benoetigt Administratorrechte und Zugriff auf die privaten Schluessel.
+Checks prerequisites and previews installation without changes.
+Even -WhatIf requires administrator rights and private-key access.
 .EXAMPLE
 .\Install-YetiTsa.ps1 -NonInteractive
-Aktualisiert eine vorhandene Installation automatisch ohne Konfigurationsaenderung.
-Ohne vorhandene Dienste ist fuer eine Neuinstallation zusaetzlich -PolicyOid Pflicht.
+Automatically updates an existing installation without configuration changes.
+Without existing services, a new installation additionally requires -PolicyOid.
+.EXAMPLE
+.\Install-YetiTsa.ps1 -Uninstall -WhatIf
+Previews complete removal, including configuration, data, logs and backups.
+.EXAMPLE
+.\Install-YetiTsa.ps1 -Uninstall -NonInteractive
+Completely removes the installation without prompting; retains certificates and keys.
 .NOTES
-Windows PowerShell 5.1 und PowerShell 7 werden unterstuetzt. Als Administrator
-ausfuehren. Der Monitor benoetigt DNS/UDP-NTP und bei NTS TCP-Zugriff zum
-NTS-KE-Server sowie Vertrauen in dessen TLS-Zertifikat.
-Firewallregeln, Zertifikatsvertrauen und die Systemzeitsynchronisierung werden
-nicht durch dieses Skript eingerichtet.
+Supports Windows PowerShell 5.1 and PowerShell 7. Run as administrator.
+The monitor needs DNS/UDP-NTP access; NTS also requires TCP access to NTS-KE
+servers and trust in their TLS certificates.
+Installation and updates configure service descriptions and an inbound Windows
+Firewall TCP allow rule for the TSA executable/service and configured port on
+all profiles. Domain policy and upstream firewalls can still block connections.
+The script does not configure certificate trust or host-clock synchronization.
+TSA chain validation requires access to the relevant CRL/OCSP
+endpoints when revocation information is not cached.
 
-Updates ersetzen beide Programmverzeichnisse vollstaendig und erhalten die
-appsettings.json bytegenau. Andere Konfigurationsparameter sind bei Updates
-nicht erlaubt. Nur ein vorhandener Dienst oder abweichende Dienstpfade fuehren
-zum Abbruch. Eine Deinstallation wird nicht unterstuetzt.
-Alte Dienste namens TimeStamping.Server oder TimeStamping.ClockMonitor werden
-abgewiesen. Fuer diese Installation ist eine administrativ vorbereitete
-Neuinstallation mit neuen Service-SIDs und Berechtigungen erforderlich.
-Bei Installationsfehlern werden neue Dienstregistrierungen und Schluessel-ACLs
-zurueckgenommen. Bei Updatefehlern werden die bisherigen Programme und
-Dienstzustaende wiederhergestellt. Sicherungen bleiben im Installationsverzeichnis
-unter Backup-* erhalten; Ruecknahmefehler werden gemeldet.
+Updates fully replace both program directories while preserving appsettings.json
+byte-for-byte. Configuration-changing parameters are not allowed during updates.
+Partial installations or inconsistent service paths are rejected for updates.
+Uninstall also supports a remaining single service; installed configuration is required.
+Legacy TimeStamping.Server and TimeStamping.ClockMonitor services are rejected;
+prepare a fresh installation with new service SIDs and permissions.
+Installation failures roll back new service registrations and private-key ACLs.
+Update failures restore the previous programs and service states. Backups remain
+under Backup-* in the installation directory; rollback failures are reported.
 
-Hilfe: Get-Help .\Install-YetiTsa.ps1 -Full
-Beim Dot-Sourcing werden nur Funktionen geladen, keine Dienste installiert.
+Help: Get-Help .\Install-YetiTsa.ps1 -Full
+Dot-sourcing loads helper functions only; it does not install services.
 #>
 [CmdletBinding(SupportsShouldProcess)]
 param(
-    [Alias('Thumbprint')][string]$CertificateThumbprint,
+    [Alias('CertificateThumbprint', 'Thumbprint')][string]$TsaCertificateThumbprint,
     [string]$TlsCertificateThumbprint,
     [switch]$NonInteractive,
+    [switch]$Uninstall,
     [string[]]$NtpServer = @('ptbtime1.ptb.de', 'ptbtime2.ptb.de', 'ptbtime3.ptb.de', 'ptbtime4.ptb.de'),
     [ValidateRange(1, 65535)][int]$NtpPort = 123,
     [string[]]$NtsServer = @('ptbtime1.ptb.de', 'ptbtime2.ptb.de', 'ptbtime3.ptb.de', 'ptbtime4.ptb.de'),
@@ -168,26 +186,25 @@ param(
 function Test-YetiCertificate {
     <#
     .SYNOPSIS
-    Prueft, ob die Zertifikatsmerkmale fuer TSA oder TLS geeignet sind.
+    Checks whether certificate properties are suitable for TSA or TLS.
     .DESCRIPTION
-    Prueft Gueltigkeit, Schluesseltyp/-staerke, EKU und KeyUsage. Ein gesetztes
-    HasPrivateKey ist erforderlich, beweist aber noch keinen Schluesselzugriff.
-    Zertifikatsvertrauen und Kette werden hier nicht validiert.
+    Checks validity, key type/strength, EKU and KeyUsage. HasPrivateKey is required
+    but does not prove actual key access. TSA selection checks chain trust separately.
     .PARAMETER Certificate
-    Zu pruefendes X.509-Zertifikat.
+    X.509 certificate to inspect.
     .PARAMETER Purpose
-    TSA fuer Zeitstempelsignaturen oder TLS fuer HTTPS.
+    TSA for timestamp signatures or TLS for HTTPS.
     .PARAMETER Now
-    UTC-Pruefzeitpunkt; Standard ist die aktuelle UTC-Zeit.
+    UTC validation time; defaults to the current UTC time.
     .OUTPUTS
     System.Boolean
     #>
     param([System.Security.Cryptography.X509Certificates.X509Certificate2]$Certificate,
         [ValidateSet('TSA', 'TLS')][string]$Purpose, [DateTime]$Now = [DateTime]::UtcNow)
-    # Abgelaufene, noch nicht gueltige oder rein oeffentliche Zertifikate ausschliessen.
+    # Exclude expired, not-yet-valid and public-only certificates.
     if (-not $Certificate.HasPrivateKey -or $Now -lt $Certificate.NotBefore.ToUniversalTime() -or
         $Now -ge $Certificate.NotAfter.ToUniversalTime()) { return $false }
-    # EKU beschreibt den Zweck, KeyUsage die erlaubte Operation; CA-Zertifikate sind ungeeignet.
+    # EKU identifies the purpose, KeyUsage the operation; CA certificates are unsuitable.
     $eku = @($Certificate.Extensions | Where-Object { $_ -is [System.Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension] })
     $usage = @($Certificate.Extensions | Where-Object { $_ -is [System.Security.Cryptography.X509Certificates.X509KeyUsageExtension] })
     $ca = @($Certificate.Extensions | Where-Object {
@@ -197,50 +214,82 @@ function Test-YetiCertificate {
     $rsa = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPublicKey($Certificate)
     $ecdsa = $null
     try {
-        # TSA: RSA >= 2048 Bit, ausschliesslich kritische timeStamping-EKU und digitalSignature.
+        # TSA requires RSA >= 2048, exclusively critical timeStamping EKU and digitalSignature.
         if ($Purpose -eq 'TSA') {
             return ($null -ne $rsa -and $rsa.KeySize -ge 2048 -and $eku[0].Critical -and
                 $eku[0].EnhancedKeyUsages.Count -eq 1 -and $eku[0].EnhancedKeyUsages[0].Value -eq '1.3.6.1.5.5.7.3.8' -and
                 $usage.Count -eq 1 -and ($usage[0].KeyUsages -band [System.Security.Cryptography.X509Certificates.X509KeyUsageFlags]::DigitalSignature) -ne 0)
         }
-        # TLS: RSA >= 2048 oder ECDSA >= 256 Bit mit Server-Authentication-EKU.
-        # Fehlt KeyUsage, wird das Zertifikat akzeptiert; sonst muss digitalSignature erlaubt sein.
+        # TLS allows RSA >= 2048 or ECDSA >= 256 with Server Authentication EKU.
+        # An absent KeyUsage is accepted; otherwise digitalSignature must be allowed.
         $ecdsa = [System.Security.Cryptography.X509Certificates.ECDsaCertificateExtensions]::GetECDsaPublicKey($Certificate)
         return ((($null -ne $rsa -and $rsa.KeySize -ge 2048) -or ($null -ne $ecdsa -and $ecdsa.KeySize -ge 256)) -and
             @($eku[0].EnhancedKeyUsages | Where-Object Value -eq '1.3.6.1.5.5.7.3.1').Count -gt 0 -and
             ($usage.Count -eq 0 -or ($usage[0].KeyUsages -band [System.Security.Cryptography.X509Certificates.X509KeyUsageFlags]::DigitalSignature) -ne 0))
     }
     finally {
-        # Die geoeffneten oeffentlichen Schluessel freigeben, nicht das Zertifikat des Aufrufers.
+        # Dispose opened public keys, not the caller's certificate.
         if ($null -ne $rsa) { $rsa.Dispose() }
         if ($null -ne $ecdsa) { $ecdsa.Dispose() }
     }
 }
 
+function Get-YetiTsaTrustError {
+    <#
+    .SYNOPSIS
+    Returns the TSA chain failure, or no output when machine trust is valid.
+    .DESCRIPTION
+    Uses the machine chain engine, not the administrator's personal trust store.
+    Requires timestamp-signing usage throughout the chain, current validity and
+    online revocation validation excluding the root. URL retrieval is bounded
+    to five seconds per request. Does not install trust anchors or ignore errors.
+    #>
+    param([System.Security.Cryptography.X509Certificates.X509Certificate2]$Certificate,
+        [DateTime]$Now = [DateTime]::UtcNow)
+    $chain = [System.Security.Cryptography.X509Certificates.X509Chain]::new($true)
+    try {
+        $chain.ChainPolicy.VerificationTime = $Now
+        $chain.ChainPolicy.VerificationFlags = [System.Security.Cryptography.X509Certificates.X509VerificationFlags]::NoFlag
+        $chain.ChainPolicy.RevocationMode = [System.Security.Cryptography.X509Certificates.X509RevocationMode]::Online
+        $chain.ChainPolicy.RevocationFlag = [System.Security.Cryptography.X509Certificates.X509RevocationFlag]::ExcludeRoot
+        $chain.ChainPolicy.UrlRetrievalTimeout = [TimeSpan]::FromSeconds(5)
+        $chain.ChainPolicy.ApplicationPolicy.Add([System.Security.Cryptography.Oid]::new('1.3.6.1.5.5.7.3.8')) | Out-Null
+        if ($chain.Build($Certificate)) { return }
+        $status = @($chain.ChainStatus | ForEach-Object { $_.Status.ToString() })
+        if ($status.Count -eq 0) { return 'Certificate chain validation failed without a status code.' }
+        return $status -join ', '
+    }
+    finally { $chain.Dispose() }
+}
+
 function Select-YetiCertificate {
     <#
     .SYNOPSIS
-    Waehlt ein geeignetes Zertifikat und zeigt seine Metadaten an.
+    Selects a suitable certificate and displays its purpose and metadata.
     .DESCRIPTION
-    Ein expliziter Thumbprint muss eindeutig passen; es gibt keinen Ersatz bei
-    ungueltiger Auswahl. Ohne Thumbprint entscheidet das spaeteste NotAfter.
-    Bei TLS werden mehrere Kandidaten interaktiv als nummerierte Liste angeboten.
+    An explicit thumbprint must match exactly once; invalid selections never
+    fall back to another certificate. TSA candidates must pass machine-context
+    chain validation. Otherwise selects the latest suitable NotAfter.
+    Multiple TLS candidates are offered as a numbered list in interactive mode.
+    Invalid interactive answers are retried; Q cancels the numbered selection,
+    and N cancels certificate confirmation.
     .PARAMETER Certificates
-    Zertifikatsliste; im Installationsablauf aus LocalMachine\My.
+    Certificate list; loaded from LocalMachine\My during installation.
     .PARAMETER Purpose
-    Gewuenschter Zertifikatszweck: TSA oder TLS.
+    Required certificate purpose: TSA or TLS.
     .PARAMETER Thumbprint
-    Optionaler SHA-1-Thumbprint. Leerzeichen und unsichtbare Richtungszeichen
-    aus kopierten Windows-Thumbprints werden vor der Pruefung entfernt.
+    Optional SHA-1 thumbprint. Whitespace and invisible direction marks from
+    copied Windows thumbprints are removed before validation.
     .PARAMETER NonInteractive
-    Keine Auswahl-/Bestaetigungsfragen; ohne Thumbprint automatische Auswahl.
+    Disables selection/confirmation prompts; selects automatically without a thumbprint.
     .OUTPUTS
     System.Security.Cryptography.X509Certificates.X509Certificate2
     #>
+    [CmdletBinding()]
     param([object[]]$Certificates, [ValidateSet('TSA', 'TLS')][string]$Purpose,
         [string]$Thumbprint, [switch]$NonInteractive)
     if (-not [string]::IsNullOrWhiteSpace($Thumbprint)) {
-        # Normalisieren und genau einen geeigneten Treffer verlangen, ohne automatische Ausweichwahl.
+        # Normalize and require exactly one suitable match, without a fallback.
         $Thumbprint = ($Thumbprint -replace '[\s\u200e\u200f]', '').ToUpperInvariant()
         if ($Thumbprint -notmatch '^[0-9A-F]{40}$') { throw "Invalid $Purpose thumbprint." }
         $matches = @($Certificates | Where-Object Thumbprint -eq $Thumbprint)
@@ -248,34 +297,69 @@ function Select-YetiCertificate {
             throw "The specified $Purpose certificate is missing or unsuitable in LocalMachine\My."
         }
         $selected = $matches[0]
+        if ($Purpose -eq 'TSA') {
+            $trustError = Get-YetiTsaTrustError $selected
+            if ($null -ne $trustError) {
+                throw "The specified TSA certificate is not trusted by LocalMachine: $trustError. Check the issuing CA chain and CRL/OCSP access."
+            }
+        }
     }
     else {
-        # Nur geeignete Kandidaten sortieren; Thumbprint macht gleiche Ablaufdaten deterministisch.
+        # Use the thumbprint as a deterministic tie-breaker for identical expiry dates.
         $candidates = @($Certificates | Where-Object { Test-YetiCertificate $_ $Purpose } |
             Sort-Object @{ Expression = { $_.NotAfter.ToUniversalTime() }; Descending = $true }, Thumbprint)
         if ($candidates.Count -eq 0) { throw "No valid $Purpose certificate with a private key exists in LocalMachine\My." }
+        if ($Purpose -eq 'TSA') {
+            $candidates = @(
+                foreach ($candidate in $candidates) {
+                    $trustError = Get-YetiTsaTrustError $candidate
+                    if ($null -ne $trustError) {
+                        Write-Warning "Skipping untrusted TSA certificate $($candidate.Thumbprint) ($($candidate.Subject)): $trustError"
+                        continue
+                    }
+                    $candidate
+                }
+            )
+            if ($candidates.Count -eq 0) {
+                throw 'No trusted TSA signing certificate with a private key exists in LocalMachine\My. Check the issuing CA chain and CRL/OCSP access.'
+            }
+        }
         $selected = $candidates[0]
         if ($Purpose -eq 'TLS' -and -not $NonInteractive -and $candidates.Count -gt 1) {
-            # Die angezeigte Nummer ist 1-basiert; intern wird daraus der 0-basierte Array-Index.
+            Write-Host 'TLS/HTTPS server certificates (separate from TSA signing):'
             for ($index = 0; $index -lt $candidates.Count; $index++) {
                 Write-Host "[$($index + 1)] $($candidates[$index].Subject)"
                 Write-Host "    Thumbprint: $($candidates[$index].Thumbprint); NotAfter (UTC): $($candidates[$index].NotAfter.ToUniversalTime().ToString('u'))"
             }
-            $number = 0
-            $answer = Read-Host 'Nummer des TLS-Zertifikats'
-            if (-not [int]::TryParse($answer, [ref]$number) -or $number -lt 1 -or $number -gt $candidates.Count) {
-                throw 'Invalid TLS certificate selection. Installation cancelled.'
+            Write-Host "Enter a number from 1 to $($candidates.Count), or Q to cancel."
+            while ($true) {
+                $answer = ([string](Read-Host 'TLS certificate number')).Trim()
+                if ($answer -eq 'q') { throw 'Installation cancelled.' }
+                $number = 0
+                if ([int]::TryParse($answer, [ref]$number) -and $number -ge 1 -and $number -le $candidates.Count) {
+                    $selected = $candidates[$number - 1]
+                    break
+                }
+                Write-Warning "Invalid TLS certificate selection. Enter a number from 1 to $($candidates.Count), or Q to cancel."
             }
-            $selected = $candidates[$number - 1]
         }
     }
-    # Metadaten gehen an die Konsole, nur das Zertifikatsobjekt an die Rueckgabe-Pipeline.
+    if ($Purpose -eq 'TSA') { Write-Host 'Selected TSA signing certificate (trusted LocalMachine chain):' }
+    else { Write-Host 'Selected TLS/HTTPS server certificate (separate from TSA signing):' }
+    # Send metadata to the console and only the certificate object to the output pipeline.
     $selected | Select-Object Subject, Issuer, Thumbprint, SerialNumber,
         @{ Name = 'NotBeforeUtc'; Expression = { $_.NotBefore.ToUniversalTime().ToString('u') } },
         @{ Name = 'NotAfterUtc'; Expression = { $_.NotAfter.ToUniversalTime().ToString('u') } },
         HasPrivateKey | Format-List | Out-Host
-    if (-not $NonInteractive -and (Read-Host "Dieses $Purpose-Zertifikat verwenden? [J/N]") -notmatch '^(j|ja|y|yes)$') {
-        throw 'Installation cancelled. To select another certificate, supply its thumbprint.'
+    if (-not $NonInteractive) {
+        while ($true) {
+            $answer = ([string](Read-Host "Use this $Purpose certificate? [Y/N]")).Trim()
+            if ($answer -match '^(y|yes)$') { break }
+            if ($answer -match '^(n|no)$') {
+                throw 'Installation cancelled. To select another certificate, supply its thumbprint.'
+            }
+            Write-Warning 'Invalid confirmation. Enter Y/Yes to confirm or N/No to cancel.'
+        }
     }
     return $selected
 }
@@ -283,36 +367,62 @@ function Select-YetiCertificate {
 function Read-YetiDefault {
     <#
     .SYNOPSIS
-    Fragt einen Wert ab; eine leere Antwort uebernimmt den vorgeschlagenen Wert.
+    Prompts for a value; an empty response accepts the suggested default.
     .PARAMETER Prompt
-    Beschriftung der Eingabeaufforderung.
+    Input prompt label.
     .PARAMETER Default
-    Angezeigter Standardwert. Inhaltliche Validierung erfolgt beim Aufrufer.
+    Displayed default value. The caller validates its contents.
     .OUTPUTS
     System.String
     #>
     param([string]$Prompt, [string]$Default)
-    # Eingabetaste behaelt den Standard; bei eigener Eingabe Rand-Leerzeichen entfernen.
+    # Enter keeps the default; explicit input has surrounding whitespace removed.
     $answer = Read-Host "$Prompt [$Default]"
     if ([string]::IsNullOrWhiteSpace($answer)) { return $Default }
     return $answer.Trim()
 }
 
+function Get-YetiLegacyRsaKeyInfo {
+    <#
+    .SYNOPSIS
+    Reads existing software RSA CSP container metadata exposed through CNG.
+    #>
+    param([System.Security.Cryptography.CngKey]$Key)
+    $provider = $Key.Provider.Provider
+    $providerTypes = @{
+        'Microsoft Base Cryptographic Provider v1.0' = 1
+        'Microsoft Enhanced Cryptographic Provider v1.0' = 1
+        'Microsoft Strong Cryptographic Provider' = 1
+        'Microsoft RSA SChannel Cryptographic Provider' = 12
+        'Microsoft Enhanced RSA and AES Cryptographic Provider' = 24
+    }
+    if (-not $providerTypes.ContainsKey($provider)) {
+        throw "Automatic key ACLs do not support CNG provider '$provider'. Configure HSM/provider permissions separately."
+    }
+    $parameters = [System.Security.Cryptography.CspParameters]::new($providerTypes[$provider], $provider, $Key.KeyName)
+    $parameters.Flags = [System.Security.Cryptography.CspProviderFlags]::UseExistingKey -bor
+        [System.Security.Cryptography.CspProviderFlags]::NoPrompt
+    if ($Key.IsMachineKey) {
+        $parameters.Flags = $parameters.Flags -bor [System.Security.Cryptography.CspProviderFlags]::UseMachineKeyStore
+    }
+    return [System.Security.Cryptography.CspKeyContainerInfo]::new($parameters)
+}
+
 function Get-YetiPrivateKeyPath {
     <#
     .SYNOPSIS
-    Ermittelt die vorhandene Maschinen-Schluesseldatei fuer die spaetere Rechtevergabe.
+    Finds the existing machine key file for subsequent permission changes.
     .DESCRIPTION
-    Oeffnet den privaten RSA-/ECDSA-Schluessel als Zugriffspruefung, ohne Export.
-    Unterstuetzt Software-CNG-Maschinenschluessel und dateibasierte RSA-CSP-
-    Maschinenschluessel. Andere Provider/HSMs erfordern separate Rechtekonfiguration.
+    Opens the private RSA/ECDSA key to check access without exporting it.
+    Supports software CNG machine keys and file-based RSA CSP machine keys.
+    Other providers/HSMs require separate permission configuration.
     .PARAMETER Certificate
-    Ausgewaehltes TSA- oder TLS-Zertifikat mit privatem Schluessel.
+    Selected TSA or TLS certificate with a private key.
     .OUTPUTS
     System.String
     #>
     param([System.Security.Cryptography.X509Certificates.X509Certificate2]$Certificate)
-    # HasPrivateKey allein genuegt nicht: die Schluesselverknuepfung muss wirklich oeffnen.
+    # HasPrivateKey is insufficient: opening the linked key must actually succeed.
     try {
         $key = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($Certificate)
         if ($null -eq $key) {
@@ -326,20 +436,37 @@ function Get-YetiPrivateKeyPath {
     }
     if ($null -eq $key) { throw 'The private key cannot be opened by the installer.' }
     try {
-        # CNG legt Software-Maschinenschluessel unter Crypto\Keys ab; UniqueName bezeichnet die Datei.
+        $cspInfo = $null
         if ($key -is [System.Security.Cryptography.RSACng] -or $key -is [System.Security.Cryptography.ECDsaCng]) {
-            if (-not $key.Key.IsMachineKey -or $key.Key.Provider.Provider -ne 'Microsoft Software Key Storage Provider') {
-                throw 'Automatic key ACLs require a machine key in the Microsoft Software Key Storage Provider. Configure HSM/provider permissions separately.'
+            $provider = $key.Key.Provider.Provider
+            if (-not $key.Key.IsMachineKey) {
+                throw "The private key for certificate $($Certificate.Thumbprint) is a user key (provider '$provider'). Enroll a machine-context key for LocalService; administrator rights do not change the key context."
             }
-            $path = Join-Path $env:ProgramData ("Microsoft\Crypto\Keys\" + $key.Key.UniqueName)
+            if ($provider -eq 'Microsoft Software Key Storage Provider') {
+                $path = Join-Path $env:ProgramData ("Microsoft\Crypto\Keys\" + $key.Key.UniqueName)
+            }
+            elseif ($key -is [System.Security.Cryptography.RSACng]) {
+                # GetRSAPrivateKey can expose a legacy CSP through a CNG adapter.
+                $cspInfo = Get-YetiLegacyRsaKeyInfo $key.Key
+            }
+            else {
+                throw "Automatic key ACLs do not support provider '$provider' for certificate $($Certificate.Thumbprint). Configure HSM/provider permissions separately."
+            }
         }
-        # Klassische RSA-CSP-Schluessel liegen stattdessen unter Crypto\RSA\MachineKeys.
-        elseif ($key -is [System.Security.Cryptography.RSACryptoServiceProvider] -and
-            $key.CspKeyContainerInfo.MachineKeyStore -and -not $key.CspKeyContainerInfo.HardwareDevice) {
-            $path = Join-Path $env:ProgramData ("Microsoft\Crypto\RSA\MachineKeys\" + $key.CspKeyContainerInfo.UniqueKeyContainerName)
+        elseif ($key -is [System.Security.Cryptography.RSACryptoServiceProvider]) {
+            $cspInfo = $key.CspKeyContainerInfo
         }
-        else { throw 'Automatic private-key ACLs are not supported by this provider.' }
-        # Fehlende Dateien nicht erzeugen/reparieren: die Installation muss vor ACL-Aenderungen abbrechen.
+        else { throw "Automatic private-key ACLs are not supported for certificate $($Certificate.Thumbprint) by this provider." }
+        if ($null -ne $cspInfo) {
+            if (-not $cspInfo.MachineKeyStore) {
+                throw "The private key for certificate $($Certificate.Thumbprint) is a user key (provider '$($cspInfo.ProviderName)'). Enroll a machine-context key for LocalService; administrator rights do not change the key context."
+            }
+            if ($cspInfo.HardwareDevice) {
+                throw "Automatic private-key ACLs do not support hardware provider '$($cspInfo.ProviderName)' for certificate $($Certificate.Thumbprint). Configure provider permissions separately."
+            }
+            $path = Join-Path $env:ProgramData ("Microsoft\Crypto\RSA\MachineKeys\" + $cspInfo.UniqueKeyContainerName)
+        }
+        # Do not create or repair missing key files; fail before changing ACLs.
         if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Private-key file not found: $path" }
         return $path
     }
@@ -349,17 +476,17 @@ function Get-YetiPrivateKeyPath {
 function Get-YetiDestination {
     <#
     .SYNOPSIS
-    Prueft einen lokalen Zielpfad und gibt dessen absoluten Pfad zurueck.
+    Validates a local destination and returns its absolute path.
     .PARAMETER Path
-    Installations- oder Datenpfad; Umgebungsvariablen werden expandiert.
-    Vorhandene Pfade, UNC-Pfade, Laufwerkswurzeln und Junction-Vorfahren sind verboten.
+    Installation or data path; environment variables are expanded.
+    Existing paths, UNC paths, drive roots and junction ancestors are rejected.
     .PARAMETER AllowExisting
-    Verlangt stattdessen ein vorhandenes Verzeichnis ohne Junctions oder symbolische Links.
+    Requires an existing directory instead, without junctions or symbolic links.
     .OUTPUTS
     System.String
     #>
     param([string]$Path, [switch]$AllowExisting)
-    # Eine Neuinstallation darf keine vorhandenen Dateien oder eine Laufwerkswurzel uebernehmen.
+    # A new installation must not take over existing files or a drive root.
     $full = [IO.Path]::GetFullPath([Environment]::ExpandEnvironmentVariables($Path)).TrimEnd('\')
     if ($full -notmatch '^[A-Za-z]:\\.+$' -or
         ((Test-Path -LiteralPath $full) -and -not $AllowExisting)) {
@@ -368,7 +495,7 @@ function Get-YetiDestination {
     if ($AllowExisting -and -not (Test-Path -LiteralPath $full -PathType Container)) {
         throw "Existing local directory required: $Path"
     }
-    # Auch ein neuer Unterordner kann ueber einen vorhandenen Junction-Vorfahren umgeleitet werden.
+    # An existing junction ancestor could redirect even a newly created subdirectory.
     $parent = [IO.DirectoryInfo]::new($full)
     while ($null -ne $parent) {
         if ($parent.Exists -and ($parent.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
@@ -382,7 +509,7 @@ function Get-YetiDestination {
 function Get-YetiPackage {
     <#
     .SYNOPSIS
-    Prueft publizierte Windows-Programme und eventuell erforderliche Runtimes.
+    Checks published Windows applications and any required installed runtimes.
     #>
     param([string]$Path, [switch]$RequireSelfContained)
     $package = Get-Item -LiteralPath $Path -ErrorAction Stop
@@ -423,19 +550,27 @@ function Get-YetiPackage {
 function Get-YetiExistingInstallation {
     <#
     .SYNOPSIS
-    Erkennt beide vorhandenen LocalService-Dienste und ihren gemeinsamen Installationspfad.
+    Discovers both existing LocalService services and their common installation path.
     #>
-    param([object[]]$Services, [string]$InstallDirectory)
+    param([object[]]$Services, [string]$InstallDirectory, [switch]$ForUninstall)
     if ($Services | Where-Object Name -in @('TimeStamping.Server', 'TimeStamping.ClockMonitor')) {
         throw 'Legacy TimeStamping services detected. Prepare a fresh installation with new service SIDs and permissions; automatic migration is not supported.'
     }
-    if ($Services.Count -eq 0) { return $null }
-    if ($Services.Count -ne 2) { throw 'Incomplete installation: both Yeti services must exist for an update.' }
+    if ($Services.Count -eq 0) {
+        if ($ForUninstall -and -not [string]::IsNullOrWhiteSpace($InstallDirectory)) {
+            return [pscustomobject]@{ Directory = Get-YetiDestination $InstallDirectory -AllowExisting; Services = @() }
+        }
+        return $null
+    }
+    if ($Services.Count -gt 2 -or ($Services.Count -ne 2 -and -not $ForUninstall)) {
+        throw 'Incomplete installation: both Yeti services must exist for an update.'
+    }
     $root = $null
     foreach ($component in @('Server', 'ClockMonitor')) {
         $service = @($Services | Where-Object Name -eq "Yeti.TimeStamping.$component")
+        if ($service.Count -eq 0 -and $ForUninstall) { continue }
         if ($service.Count -ne 1 -or $service[0].StartName -notin @('NT AUTHORITY\LocalService', 'LocalService') -or
-            $service[0].State -notin @('Running', 'Stopped')) {
+            (-not $ForUninstall -and $service[0].State -notin @('Running', 'Stopped'))) {
             throw "Unsupported account or state for Yeti.TimeStamping.$component."
         }
         $command = $service[0].PathName
@@ -454,7 +589,7 @@ function Get-YetiExistingInstallation {
         [IO.Path]::GetFullPath([Environment]::ExpandEnvironmentVariables($InstallDirectory)).TrimEnd('\') -ne $root) {
         throw 'InstallDirectory does not match the registered service paths.'
     }
-    if (($Services | Where-Object Name -eq 'Yeti.TimeStamping.Server').State -eq 'Running' -and
+    if (-not $ForUninstall -and ($Services | Where-Object Name -eq 'Yeti.TimeStamping.Server').State -eq 'Running' -and
         ($Services | Where-Object Name -eq 'Yeti.TimeStamping.ClockMonitor').State -ne 'Running') {
         throw 'The running TSA server requires a running clock monitor.'
     }
@@ -464,24 +599,24 @@ function Get-YetiExistingInstallation {
 function Set-YetiDirectoryAcl {
     <#
     .SYNOPSIS
-    Setzt eine abgeschottete Verzeichnis-ACL fuer Administratoren und Dienst-SIDs.
+    Sets a protected directory ACL for administrators and service SIDs.
     .DESCRIPTION
-    Ersetzt die bisherigen Zugriffsregeln: SYSTEM und Administratoren erhalten
-    Vollzugriff, Dienste nur die explizit angegebenen Rechte. Elternrechte werden
-    nicht uebernommen; die neuen Regeln gelten auch fuer untergeordnete Dateien.
+    Replaces existing access rules: SYSTEM and administrators receive full control;
+    services receive only the explicitly supplied permissions. Parent permissions
+    are not inherited; the new rules also apply to child files and directories.
     .PARAMETER Path
-    Vorhandenes Installations- oder Datenverzeichnis.
+    Existing installation or data directory.
     .PARAMETER ServiceRules
-    Hashtable aus SID-Text und FileSystemRights; leer bedeutet nur SYSTEM/Admins.
+    Hashtable mapping SID strings to FileSystemRights; empty means SYSTEM/Admins only.
     #>
     param([string]$Path, [hashtable]$ServiceRules = @{})
-    # Eine neue ACL ohne geerbte Regeln verhindert unbeabsichtigten Zugriff anderer Benutzer.
+    # A new ACL without inherited rules prevents unintended access by other users.
     $acl = New-Object System.Security.AccessControl.DirectorySecurity
     $acl.SetAccessRuleProtection($true, $false)
     $inheritance = [System.Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit'
     $rules = @{ 'S-1-5-18' = [System.Security.AccessControl.FileSystemRights]::FullControl;
         'S-1-5-32-544' = [System.Security.AccessControl.FileSystemRights]::FullControl }
-    # Feste Verwaltungsrechte und aufruferspezifische Dienstrechte in vererbbare Allow-Regeln umsetzen.
+    # Combine fixed management rights and caller-supplied service rights as inheritable allow rules.
     foreach ($sid in $ServiceRules.Keys) { $rules[$sid] = $ServiceRules[$sid] }
     foreach ($sid in $rules.Keys) {
         $identity = New-Object System.Security.Principal.SecurityIdentifier($sid)
@@ -496,7 +631,7 @@ function Set-YetiDirectoryAcl {
 function Get-YetiClockSettings {
     <#
     .SYNOPSIS
-    Prueft Quellen und Quorum und erhaelt den bisherigen Einzel-NTP-Betrieb.
+    Validates sources and quorum while preserving single-source NTP operation.
     #>
     param([hashtable]$Settings)
     $ntp = @()
@@ -539,10 +674,89 @@ function Get-YetiClockSettings {
     }
 }
 
+function Get-YetiLogDirectories {
+    <#
+    .SYNOPSIS
+    Validates separate local log directories without changing files or ACLs.
+    #>
+    param($Server, $Monitor, [string]$InstallDirectory, [string]$DataDirectory, [string]$PackageDirectory)
+    $directories = @{}
+    foreach ($component in @('Server', 'ClockMonitor')) {
+        $configuration = if ($component -eq 'Server') { $Server } else { $Monitor }
+        $file = if ($component -eq 'Server') { 'server.log' } else { 'clock-monitor.log' }
+        $path = $configuration.Logging.File.Path
+        if ($null -eq $path) { $path = Join-Path $env:ProgramData "yeti-time-stamping\Logs\$component\$file" }
+        $path = [Environment]::ExpandEnvironmentVariables($path)
+        if ($path -notmatch '^[A-Za-z]:\\' -or $path.Substring(3).Contains(':') -or
+            [IO.Path]::GetExtension($path) -ne '.log') {
+            throw "Logging:File:Path must be an absolute local .log file path: $component"
+        }
+        $path = [IO.Path]::GetFullPath($path)
+        $parent = Split-Path $path -Parent
+        $parent = Get-YetiDestination $parent -AllowExisting:(Test-Path -LiteralPath $parent)
+        foreach ($protected in @($InstallDirectory, $DataDirectory, $PackageDirectory)) {
+            if ($parent -eq $protected -or $protected.StartsWith($parent + '\', [StringComparison]::OrdinalIgnoreCase) -or
+                ($protected -ne $DataDirectory -and $parent.StartsWith($protected + '\', [StringComparison]::OrdinalIgnoreCase))) {
+                throw 'Log directories must be dedicated, outside program/package directories and below or separate from the attestation directory.'
+            }
+        }
+        foreach ($logFile in @($path, [IO.Path]::ChangeExtension($path, '.save'))) {
+            if (Test-Path -LiteralPath $logFile) {
+                $item = Get-Item -LiteralPath $logFile -Force
+                if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+                    throw "Log files must not be directories or symbolic links: $logFile"
+                }
+            }
+        }
+        $directories[$component] = $parent
+    }
+    if ($directories.Server -eq $directories.ClockMonitor -or
+        $directories.Server.StartsWith($directories.ClockMonitor + '\', [StringComparison]::OrdinalIgnoreCase) -or
+        $directories.ClockMonitor.StartsWith($directories.Server + '\', [StringComparison]::OrdinalIgnoreCase)) {
+        throw 'Both services require separate, non-nested log directories.'
+    }
+    return $directories
+}
+
+function Initialize-YetiLogDirectories {
+    <#
+    .SYNOPSIS
+    Grants each service write access only to its own log directory.
+    #>
+    param([hashtable]$Directories, [string]$ServerSid, [string]$MonitorSid)
+    if ([string]::IsNullOrEmpty($ServerSid)) {
+        $ServerSid = [Security.Principal.NTAccount]::new('NT SERVICE', 'Yeti.TimeStamping.Server').
+            Translate([Security.Principal.SecurityIdentifier]).Value
+    }
+    if ([string]::IsNullOrEmpty($MonitorSid)) {
+        $MonitorSid = [Security.Principal.NTAccount]::new('NT SERVICE', 'Yeti.TimeStamping.ClockMonitor').
+            Translate([Security.Principal.SecurityIdentifier]).Value
+    }
+    foreach ($component in @('Server', 'ClockMonitor')) {
+        $path = $Directories[$component]
+        $missing = [Collections.Generic.List[string]]::new()
+        $parent = [IO.DirectoryInfo]::new($path).Parent
+        while ($null -ne $parent -and -not $parent.Exists) {
+            $missing.Add($parent.FullName)
+            $parent = $parent.Parent
+        }
+        for ($index = $missing.Count - 1; $index -ge 0; $index--) {
+            [IO.Directory]::CreateDirectory($missing[$index]) | Out-Null
+            Set-YetiDirectoryAcl $missing[$index] @{
+                $ServerSid = [Security.AccessControl.FileSystemRights]::ReadAndExecute
+                $MonitorSid = [Security.AccessControl.FileSystemRights]::ReadAndExecute
+            }
+        }
+        [IO.Directory]::CreateDirectory($path) | Out-Null
+        $sid = if ($component -eq 'Server') { $ServerSid } else { $MonitorSid }
+        Set-YetiDirectoryAcl $path @{ $sid = [Security.AccessControl.FileSystemRights]::Modify }
+    }
+}
+
 function Test-YetiPolicyOid {
     <#
     .SYNOPSIS
-    Prueft die Syntax einer absoluten, punktgetrennten OID.
+    Validates the syntax of an absolute dotted-decimal OID.
     #>
     param([string]$Oid)
     return $Oid -match '\A(?:[01]\.(?:[0-9]|[12][0-9]|3[0-9])|2\.(?:0|[1-9][0-9]*))(?:\.(?:0|[1-9][0-9]*))*\z'
@@ -551,33 +765,33 @@ function Test-YetiPolicyOid {
 function New-YetiConfigurations {
     <#
     .SYNOPSIS
-    Stimmt die JSON-Konfigurationen beider Dienste auf die Installation ab.
+    Adapts both services' JSON configurations to the installation.
     .DESCRIPTION
-    Veraendert die uebergebenen Objekte im Speicher, schreibt aber keine Dateien.
-    Unbeteiligte Einstellungen, etwa Client-Schutz und NTP-Messgrenzen, bleiben
-    erhalten. Alte Kestrel-/Tls-Abschnitte werden durch WebServer ersetzt.
+    Mutates the supplied objects in memory without writing files. Preserves
+    unrelated settings such as client protection and NTP measurement limits.
+    Replaces legacy Kestrel/Tls sections with WebServer.
     .PARAMETER Server
-    Aus Server\appsettings.json eingelesenes Konfigurationsobjekt.
+    Configuration object loaded from Server\appsettings.json.
     .PARAMETER Monitor
-    Aus ClockMonitor\appsettings.json eingelesenes Konfigurationsobjekt.
+    Configuration object loaded from ClockMonitor\appsettings.json.
     .PARAMETER Settings
-    Installationswerte: Zertifikats-Thumbprints, DataDirectory, PolicyOid,
-    AllowedHosts, Http, Port, NtpServer, NtpPort, NtsServer, NtsPort und Quorum.
+    Installation settings: certificate thumbprints, DataDirectory, PolicyOid,
+    AllowedHosts, Http, Port, NtpServer, NtpPort, NtsServer, NtsPort and quorum.
     .OUTPUTS
     System.Collections.Hashtable
     #>
     param($Server, $Monitor, [hashtable]$Settings)
-    # Maschinenstore und gemeinsame Attestation-Datei verbinden Signierer und Monitor.
-    $Server.Timestamping.CertificateThumbprint = $Settings.CertificateThumbprint
+    # Connect the signer and monitor through the machine store and shared attestation file.
+    $Server.Timestamping.CertificateThumbprint = $Settings.TsaCertificateThumbprint
     $Server.Timestamping.CertificateStoreName = 'My'
     $Server.Timestamping.CertificateStoreLocation = 'LocalMachine'
     $attestation = Join-Path $Settings.DataDirectory 'clock-attestation.json'
     $Server.Timestamping.ClockAttestationPath = $attestation
-    # Die Betreiber-Policy beibehalten oder explizit ersetzen; OID-Syntax inklusive erster zwei Arcs pruefen.
+    # Preserve or explicitly replace the operator policy; validate the OID including its first two arcs.
     if (-not [string]::IsNullOrEmpty($Settings.PolicyOid)) { $Server.Timestamping.PolicyOid = $Settings.PolicyOid }
     if ([string]::IsNullOrEmpty($Server.Timestamping.PolicyOid)) { throw 'Configure a PolicyOid in the package or supply -PolicyOid.' }
     if (-not (Test-YetiPolicyOid $Server.Timestamping.PolicyOid)) { throw 'Invalid PolicyOid. Supply a syntactically valid dotted-decimal OID.' }
-    # Genau einen HTTP- oder HTTPS-Listener konfigurieren; keine alten Zusatz-Endpunkte uebernehmen.
+    # Configure exactly one HTTP or HTTPS listener, without retaining legacy extra endpoints.
     $Server.AllowedHosts = $Settings.AllowedHosts
     $protocol = if ($Settings.Http) { 'http' } else { 'https' }
     $port = if ($null -ne $Settings.Port) { [int]$Settings.Port } elseif ($Settings.Http) { 80 } else { 443 }
@@ -585,10 +799,10 @@ function New-YetiConfigurations {
     $Server.PSObject.Properties.Remove('Kestrel')
     $Server.PSObject.Properties.Remove('Tls')
     $Server | Add-Member -Force NoteProperty WebServer ([pscustomobject]@{
-        Protocol = $protocol; Port = $port; ListenAddress = '0.0.0.0'
+        Protocol = $protocol; Port = $port; ListenAddress = '*'
         CertificateThumbprint = if ($Settings.Http) { '' } else { $Settings.TlsCertificateThumbprint }
     })
-    # Monitor-Quelle und Offset-Grenze abstimmen; die Attestation muss bis zur naechsten Messung reichen.
+    # Align sources and offset limits; the attestation must remain usable until the next measurement.
     $clockSettings = Get-YetiClockSettings $Settings
     foreach ($property in $clockSettings.PSObject.Properties) {
         $Monitor.ClockMonitor | Add-Member -Force NoteProperty $property.Name $property.Value
@@ -601,39 +815,283 @@ function New-YetiConfigurations {
         ($Monitor.ClockMonitor.IntervalSeconds + $timeoutBudget)) {
         throw 'ClockAttestationMaxAgeSeconds must cover the monitor interval and measurement timeout (twice for parallel sources).'
     }
+    foreach ($component in @('Server', 'ClockMonitor')) {
+        $configuration = if ($component -eq 'Server') { $Server } else { $Monitor }
+        $file = if ($component -eq 'Server') { 'server.log' } else { 'clock-monitor.log' }
+        if ($null -eq $configuration.Logging) {
+            $configuration | Add-Member NoteProperty Logging ([pscustomobject]@{})
+        }
+        if ($null -eq $configuration.Logging.File) {
+            $configuration.Logging | Add-Member NoteProperty File ([pscustomobject]@{})
+        }
+        $path = $configuration.Logging.File.Path
+        if ($null -eq $path -or $path -eq "%ProgramData%\yeti-time-stamping\Logs\$component\$file") {
+            $configuration.Logging.File | Add-Member -Force NoteProperty Path (
+                Join-Path $Settings.DataDirectory "Logs\$component\$file")
+        }
+    }
     return @{ Server = $Server; Monitor = $Monitor }
 }
 
 function Invoke-YetiSc {
     <#
     .SYNOPSIS
-    Ruft die Windows-Dienstverwaltung sc.exe auf und prueft ihren Exitcode.
+    Invokes the Windows service controller sc.exe and checks its exit code.
     .PARAMETER Arguments
-    Einzelne sc.exe-Argumente als Array, z.B. @('sidtype', Dienstname, 'unrestricted').
-    Bei einem Fehler wird die Installation abgebrochen; die Ausgabe bleibt sichtbar.
+    Individual sc.exe arguments as an array, for example @('sidtype', serviceName, 'unrestricted').
+    A failure aborts installation and leaves the command output visible.
     #>
     param([string[]]$Arguments)
-    # PowerShell erkennt native Fehler nicht immer als Exception; deshalb LASTEXITCODE auswerten.
+    # Native failures do not always become PowerShell exceptions; check LASTEXITCODE explicitly.
+    # Legacy native argument passing drops empty strings, including cleared descriptions.
+    if ($PSVersionTable.PSVersion.Major -le 5 -or $PSNativeCommandArgumentPassing -eq 'Legacy') {
+        $Arguments = @($Arguments | ForEach-Object { if ($_ -eq '') { '""' } else { $_ } })
+    }
     & "$env:SystemRoot\System32\sc.exe" @Arguments | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "Service configuration failed: sc.exe $($Arguments -join ' ')" }
+}
+
+function Get-YetiFirewallRule {
+    $rules = @(Get-NetFirewallRule -PolicyStore PersistentStore -ErrorAction Stop |
+        Where-Object Name -eq 'Yeti.TimeStamping.Server.Inbound')
+    if ($rules.Count -gt 1 -or ($rules.Count -eq 1 -and $rules[0].Group -ne 'yeti-time-stamping')) {
+        throw 'The firewall rule name Yeti.TimeStamping.Server.Inbound is not uniquely owned by this installer.'
+    }
+    if ($rules.Count -eq 1) { return $rules[0] }
+}
+
+function Set-YetiServiceIntegration {
+    <#
+    .SYNOPSIS
+    Configures service descriptions and the scoped inbound rule, restoring them on failure.
+    #>
+    param([string]$Directory, [ValidateRange(1, 65535)][int]$Port)
+    $ErrorActionPreference = 'Stop'
+    $rule = Get-YetiFirewallRule
+    $previousRule = $null
+    if ($null -ne $rule) {
+        $portFilter = Get-NetFirewallPortFilter -AssociatedNetFirewallRule $rule -ErrorAction Stop
+        $applicationFilter = Get-NetFirewallApplicationFilter -AssociatedNetFirewallRule $rule -ErrorAction Stop
+        $serviceFilter = Get-NetFirewallServiceFilter -AssociatedNetFirewallRule $rule -ErrorAction Stop
+        $previousRule = @{
+            Direction = $rule.Direction; Action = $rule.Action; Enabled = $rule.Enabled; Profile = $rule.Profile
+            Protocol = $portFilter.Protocol; LocalPort = $portFilter.LocalPort
+            Program = $applicationFilter.Program; Service = $serviceFilter.Service
+        }
+    }
+    $descriptions = @{
+        'Yeti.TimeStamping.Server' = 'Provides RFC 3161 timestamps over HTTP/HTTPS using the TSA signing certificate and verified clock attestations.'
+        'Yeti.TimeStamping.ClockMonitor' = 'Monitors clock accuracy using NTP/NTS sources and writes clock attestations for the Yeti TSA server; does not change the system clock.'
+    }
+    $previousDescriptions = @{}
+    foreach ($name in $descriptions.Keys) {
+        $service = Get-CimInstance Win32_Service -Filter "Name='$name'" -ErrorAction Stop
+        if ($null -eq $service) { throw "Cannot configure description: service $name is missing." }
+        $previousDescriptions[$name] = [string]$service.Description
+    }
+    $changedDescriptions = [Collections.Generic.List[string]]::new()
+    $firewallTouched = $false
+    try {
+        foreach ($name in $descriptions.Keys) {
+            $changedDescriptions.Add($name)
+            Invoke-YetiSc @('description', $name, $descriptions[$name])
+        }
+        $arguments = @{
+            Direction = 'Inbound'; Action = 'Allow'; Enabled = 'True'; Profile = 'Any'; Protocol = 'TCP'; LocalPort = $Port
+            Program = Join-Path $Directory 'Server\Yeti.TimeStamping.Server.exe'; Service = 'Yeti.TimeStamping.Server'
+            ErrorAction = 'Stop'
+        }
+        $firewallTouched = $true
+        if ($null -eq $rule) {
+            New-NetFirewallRule @arguments -PolicyStore PersistentStore -Name 'Yeti.TimeStamping.Server.Inbound' `
+                -DisplayName 'Yeti TSA Server (TCP inbound)' -Group 'yeti-time-stamping' | Out-Null
+        }
+        else { Set-NetFirewallRule @arguments -InputObject $rule | Out-Null }
+    }
+    catch {
+        $failure = $_
+        if ($firewallTouched) {
+            try {
+                if ($null -ne $previousRule) { Set-NetFirewallRule -InputObject $rule @previousRule -ErrorAction Stop | Out-Null }
+                else {
+                    $createdRule = Get-YetiFirewallRule
+                    if ($null -ne $createdRule) { Remove-NetFirewallRule -InputObject $createdRule -ErrorAction Stop }
+                }
+            }
+            catch { Write-Warning "Firewall rollback failed: $_" }
+        }
+        foreach ($name in $changedDescriptions) {
+            try { Invoke-YetiSc @('description', $name, $previousDescriptions[$name]) }
+            catch { Write-Warning "Service description rollback failed for ${name}: $_" }
+        }
+        throw $failure
+    }
+}
+
+function Get-YetiServerSid {
+    # Service SIDs are SHA-1 hashes of the uppercase UTF-16 service name, even after service removal.
+    $sha1 = [Security.Cryptography.SHA1]::Create()
+    try { $hash = $sha1.ComputeHash([Text.Encoding]::Unicode.GetBytes('YETI.TIMESTAMPING.SERVER')) }
+    finally { $sha1.Dispose() }
+    $parts = for ($offset = 0; $offset -lt 20; $offset += 4) { [BitConverter]::ToUInt32($hash, $offset) }
+    return [Security.Principal.SecurityIdentifier]::new('S-1-5-80-' + ($parts -join '-'))
+}
+
+function Get-YetiUninstallKeyPaths {
+    param($Server)
+    $thumbprints = @($Server.Timestamping.CertificateThumbprint)
+    if ($Server.WebServer.Protocol -eq 'https') { $thumbprints += $Server.WebServer.CertificateThumbprint }
+    $store = [Security.Cryptography.X509Certificates.X509Store]::new('My', [Security.Cryptography.X509Certificates.StoreLocation]::LocalMachine)
+    $store.Open([Security.Cryptography.X509Certificates.OpenFlags]::ReadOnly)
+    $certificates = @($store.Certificates)
+    try {
+        foreach ($thumbprint in @($thumbprints | Select-Object -Unique)) {
+            if ($thumbprint -notmatch '^[0-9A-Fa-f]{40}$') {
+                throw 'Uninstall requires the configured certificate thumbprints to identify private-key permissions.'
+            }
+            $certificate = @($certificates | Where-Object Thumbprint -eq $thumbprint)
+            if ($certificate.Count -eq 0 -or -not $certificate[0].HasPrivateKey) {
+                Write-Warning "Certificate $thumbprint or its linked key no longer exists; its private-key permissions cannot be cleaned automatically."
+                continue
+            }
+            Get-YetiPrivateKeyPath $certificate[0]
+        }
+    }
+    finally {
+        foreach ($certificate in $certificates) { $certificate.Dispose() }
+        $store.Dispose()
+    }
+}
+
+function Remove-YetiEventSources {
+    foreach ($name in @('Yeti.TimeStamping.Server', 'Yeti.TimeStamping.ClockMonitor')) {
+        if ([Diagnostics.EventLog]::SourceExists($name)) { [Diagnostics.EventLog]::DeleteEventSource($name) }
+    }
+}
+
+function Assert-YetiRemovalDirectory {
+    <#
+    .SYNOPSIS
+    Rejects broad system/user paths, repositories and trees containing reparse points.
+    #>
+    param([string]$Path)
+    $full = Get-YetiDestination $Path -AllowExisting:(Test-Path -LiteralPath $Path)
+    $protected = @($env:SystemRoot, $env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:ProgramData, $env:USERPROFILE,
+        [Environment]::GetFolderPath('CommonDesktopDirectory'), [Environment]::GetFolderPath('Desktop'),
+        [Environment]::GetFolderPath('MyDocuments'))
+    foreach ($directory in $protected) {
+        if ([string]::IsNullOrWhiteSpace($directory)) { continue }
+        $directory = [IO.Path]::GetFullPath($directory).TrimEnd('\')
+        if ($full -eq $directory -or $directory.StartsWith($full + '\', [StringComparison]::OrdinalIgnoreCase)) {
+            throw "Refusing to remove a protected directory or its ancestor: $full"
+        }
+    }
+    foreach ($directory in @($env:SystemRoot, (Join-Path $env:ProgramData 'Microsoft'),
+        (Join-Path $env:USERPROFILE '.copilot'), (Join-Path $env:USERPROFILE '.ssh'))) {
+        if ($full.StartsWith($directory.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase) -or $full -eq $directory) {
+            throw "Refusing to remove a protected directory: $full"
+        }
+    }
+    $pending = [Collections.Generic.Stack[string]]::new()
+    if (Test-Path -LiteralPath $full) { $pending.Push($full) }
+    while ($pending.Count -gt 0) {
+        foreach ($item in Get-ChildItem -LiteralPath $pending.Pop() -Force -ErrorAction Stop) {
+            if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or $item.Name -eq '.git') {
+                throw "Refusing to remove a tree containing a junction, symbolic link or Git repository: $($item.FullName)"
+            }
+            if ($item.PSIsContainer) { $pending.Push($item.FullName) }
+        }
+    }
+}
+
+function Invoke-YetiTsaUninstall {
+    [CmdletBinding(SupportsShouldProcess)]
+    param([hashtable]$Settings, $Installation)
+    $ErrorActionPreference = 'Stop'
+    foreach ($name in $Settings.ExplicitParameters) {
+        if ($name -in @('TsaCertificateThumbprint', 'TlsCertificateThumbprint', 'NtpServer', 'NtpPort',
+            'NtsServer', 'NtsPort', 'MinimumSources', 'MinimumNtsSources', 'DataDirectory',
+            'ProgramDirectory', 'Http', 'Port', 'AllowedHosts', 'PolicyOid')) {
+            throw "Uninstall discovers existing configuration; parameter -$name is not supported."
+        }
+    }
+    if ($null -eq $Installation) { throw 'No Yeti installation found. For leftover files, supply -InstallDirectory explicitly.' }
+    $directory = $Installation.Directory
+    foreach ($component in @('Server', 'ClockMonitor')) {
+        Get-YetiDestination (Join-Path $directory $component) -AllowExisting | Out-Null
+    }
+    $server = Get-Content -LiteralPath (Join-Path $directory 'Server\appsettings.json') -Raw | ConvertFrom-Json
+    $monitor = Get-Content -LiteralPath (Join-Path $directory 'ClockMonitor\appsettings.json') -Raw | ConvertFrom-Json
+    $attestation = [Environment]::ExpandEnvironmentVariables([string]$server.Timestamping.ClockAttestationPath)
+    if ($attestation -notmatch '^[A-Za-z]:\\' -or
+        $attestation -ne [Environment]::ExpandEnvironmentVariables([string]$monitor.ClockMonitor.AttestationPath) -or
+        (Split-Path $attestation -Leaf) -ne 'clock-attestation.json') {
+        throw 'Uninstall requires a consistent absolute clock-attestation.json path in both configurations.'
+    }
+    $data = Get-YetiDestination (Split-Path $attestation -Parent) -AllowExisting:(Test-Path -LiteralPath (Split-Path $attestation -Parent))
+    if ($data -eq $directory -or $data.StartsWith($directory + '\', [StringComparison]::OrdinalIgnoreCase) -or
+        $directory.StartsWith($data + '\', [StringComparison]::OrdinalIgnoreCase)) {
+        throw 'Installation and writable data directories must be separate.'
+    }
+    $logs = Get-YetiLogDirectories -Server $server -Monitor $monitor -InstallDirectory $directory `
+        -DataDirectory $data -PackageDirectory $PSScriptRoot
+    $paths = @(@($logs.Server, $logs.ClockMonitor, $data, $directory) | Select-Object -Unique)
+    foreach ($path in $paths) { Assert-YetiRemovalDirectory $path }
+    $keyPaths = @(Get-YetiUninstallKeyPaths $server | Select-Object -Unique)
+    $serverSid = Get-YetiServerSid
+    $firewallRule = Get-YetiFirewallRule
+    Write-Host 'Permanently remove services, managed firewall rule, event sources, key grants and these directories:'
+    foreach ($path in $paths) { Write-Host "  $path" }
+    Write-Host 'Certificates and private keys will be retained. Existing Application event log entries will be retained.'
+    if (-not $PSCmdlet.ShouldProcess(($paths -join '; '), 'Permanently uninstall both Yeti services and delete all installation artifacts')) { return }
+    if (-not $Settings.NonInteractive) {
+        $answer = ([string](Read-Host 'Delete programs, configuration, data, logs and backups permanently? Type YES to confirm')).Trim()
+        if ($answer -cne 'YES') { throw 'Uninstall cancelled. No changes were made.' }
+    }
+    Stop-YetiServices -Names @($Installation.Services | ForEach-Object Name)
+    if ($null -ne $firewallRule) { Remove-NetFirewallRule -InputObject $firewallRule -ErrorAction Stop }
+    foreach ($path in $keyPaths) {
+        $acl = Get-Acl -LiteralPath $path
+        $acl.PurgeAccessRules($serverSid)
+        Set-Acl -LiteralPath $path -AclObject $acl
+    }
+    Remove-YetiEventSources
+    foreach ($name in @('Yeti.TimeStamping.Server', 'Yeti.TimeStamping.ClockMonitor')) {
+        if ($name -notin @($Installation.Services | ForEach-Object Name)) { continue }
+        Invoke-YetiSc @('delete', $name)
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        while ($null -ne (Get-CimInstance Win32_Service -Filter "Name='$name'" -ErrorAction Stop)) {
+            if ($timer.Elapsed.TotalSeconds -ge 30) {
+                throw "Service $name is marked for deletion but still registered. Close services.msc and retry uninstall."
+            }
+            Start-Sleep -Milliseconds 250
+        }
+    }
+    foreach ($path in $paths) {
+        if (Test-Path -LiteralPath $path) {
+            Assert-YetiRemovalDirectory $path
+            Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction Stop
+        }
+    }
+    Write-Host 'Uninstalled both Yeti services and removed installation artifacts. Certificates and private keys were retained.'
 }
 
 function Wait-YetiAttestation {
     <#
     .SYNOPSIS
-    Wartet bis zu 60 Sekunden auf eine aktuelle, akzeptable Monitor-Messung.
+    Waits up to 60 seconds for a fresh, acceptable monitor measurement.
     .PARAMETER Path
-    Pfad der gemeinsam verwendeten clock-attestation.json.
+    Path to the shared clock-attestation.json.
     .PARAMETER MaximumAge
-    Maximal erlaubtes Alter der Messung in Sekunden.
+    Maximum acceptable measurement age in seconds.
     .PARAMETER MaximumOffset
-    Maximal erlaubter absoluter Zeitversatz in Millisekunden.
+    Maximum acceptable absolute clock offset in milliseconds.
     .PARAMETER NotBefore
-    Fruehester erlaubter Messzeitpunkt, etwa der Beginn des aktuellen Monitorstarts.
+    Earliest acceptable measurement time, such as the start of the current monitor launch.
     #>
     param([string]$Path, [double]$MaximumAge, [double]$MaximumOffset,
         [DateTimeOffset]$NotBefore = [DateTimeOffset]::MinValue)
-    # Der Server darf erst nach erfolgreicher Messung starten; ein gestoppter Monitor ist ein Fehler.
+    # Start the server only after a successful measurement; a stopped monitor is a failure.
     $timer = [Diagnostics.Stopwatch]::StartNew()
     while ($timer.Elapsed.TotalSeconds -lt 60) {
         if ((Get-Service -Name 'Yeti.TimeStamping.ClockMonitor').Status -ne 'Running') {
@@ -641,58 +1099,60 @@ function Wait-YetiAttestation {
         }
         if (Test-Path -LiteralPath $Path) {
             try {
-                # FileShare.Delete erlaubt den atomaren Dateiaustausch durch den Monitor beim Lesen.
+                # FileShare.Delete permits the monitor's atomic replacement while this file is read.
                 $stream = [IO.FileStream]::new($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read,
                     [IO.FileShare]::Read -bor [IO.FileShare]::Delete)
                 $reader = [IO.StreamReader]::new($stream)
                 try { $attestation = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
-                # Zukuenftige/veraltete Messungen und zu grosse positive oder negative Offsets ablehnen.
+                # Reject future/stale measurements and excessive positive or negative offsets.
                 $age = ([DateTimeOffset]::UtcNow - [DateTimeOffset]$attestation.CheckedAtUtc).TotalSeconds
                 if ([DateTimeOffset]$attestation.CheckedAtUtc -ge $NotBefore -and $age -ge 0 -and $age -le $MaximumAge -and
                     [Math]::Abs($attestation.OffsetMilliseconds) -le $MaximumOffset) { return }
             }
-            # Zwischen Existenzpruefung und Oeffnen darf der Monitor eine Messung invalidieren.
-            # Andere Datei-/JSON-Fehler bleiben sichtbar und loesen den Installationsabbruch aus.
+            # The monitor may invalidate a measurement between the existence check and open.
+            # Other file/JSON errors remain visible and abort installation.
             catch [IO.FileNotFoundException] { Write-Verbose 'The monitor invalidated its attestation; waiting for the next measurement.' }
         }
         Start-Sleep -Milliseconds 500
     }
-    throw 'No valid NTP attestation within 60 seconds. Check DNS, UDP connectivity, trust and the configured measurement limits.'
+    throw ('No valid NTP/NTS attestation within 60 seconds. Inspect the clock monitor file log or Application event log ' +
+        'for source failures and measured values versus configured limits. Check host time synchronization, DNS, ' +
+        'NTP UDP/NTS-KE TCP connectivity, certificate trust and source quorum.')
 }
 
 function Test-YetiWebServer {
     <#
     .SYNOPSIS
-    Prueft den gestarteten Web-Endpunkt lokal und das angezeigte TSA-Zertifikat.
+    Checks the started web endpoint locally and verifies the displayed TSA certificate.
     .DESCRIPTION
-    Wartet bis zu 30 Sekunden auf den Listener. Bei HTTPS wird nur das exakt
-    ausgewaehlte Zertifikat akzeptiert; dies ist keine allgemeine Abschaltung
-    der Zertifikatspruefung und kein Test des Client-Vertrauens oder oeffentlichen DNS.
-    Die Startseite muss HTTP 200 und den ausgewaehlten TSA-Thumbprint liefern.
+    Waits up to 30 seconds for the listener. HTTPS accepts only the exact selected
+    certificate; this is not a general certificate-validation bypass or a check
+    of client trust or public DNS. The home page must return HTTP 200 and show
+    the selected TSA thumbprint.
     .PARAMETER Port
-    Zu pruefender TCP-Port an 127.0.0.1.
+    Local listener TCP port to check.
     .PARAMETER TlsCertificate
-    Erwartetes TLS-Zertifikat; fuer HTTP nicht erforderlich.
+    Expected TLS certificate; not required for HTTP.
     .PARAMETER TsaThumbprint
-    Thumbprint des Signaturzertifikats, der auf der Startseite sichtbar sein muss.
+    Signing certificate thumbprint that must appear on the home page.
     .PARAMETER Http
-    Prueft Klartext-HTTP statt HTTPS.
+    Checks plain HTTP instead of HTTPS.
     .PARAMETER HostName
-    HTTP-Host-Header fuer den AllowedHosts-Filter; Standard: localhost.
+    HTTP Host header for the AllowedHosts filter; default: localhost.
     .PARAMETER Address
-    Lokale IP-Adresse des Listeners; Standard: 127.0.0.1.
+    Local listener IP address; default: 127.0.0.1.
     #>
     param([int]$Port, [System.Security.Cryptography.X509Certificates.X509Certificate2]$TlsCertificate,
         [string]$TsaThumbprint, [switch]$Http, [string]$HostName = 'localhost', [string]$Address = '127.0.0.1')
     $ip = [Net.IPAddress]::Parse($Address)
     if (-not $Http) {
-        # Exakte Zertifikatsbytes pinnen: auch lokal darf kein anderes TLS-Zertifikat akzeptiert werden.
+        # Pin the exact certificate bytes; a local check must not accept another TLS certificate.
         $expectedCertificate = $TlsCertificate.GetRawCertDataString()
         $callback = { param($sender, $certificate, $chain, $errors)
             return $certificate.GetRawCertDataString() -eq $expectedCertificate
         }.GetNewClosure()
     }
-    # Ein noch nicht geoeffneter Port ist waehrend des Starts normal; Dienstabbruch dagegen nicht.
+    # An unopened port is normal during startup; a stopped service is not.
     $timer = [Diagnostics.Stopwatch]::StartNew()
     while ($timer.Elapsed.TotalSeconds -lt 30) {
         if ((Get-Service -Name 'Yeti.TimeStamping.Server').Status -ne 'Running') { throw 'The TSA service stopped. Inspect its Application event log.' }
@@ -706,7 +1166,7 @@ function Test-YetiWebServer {
             }
             $stream = $client.GetStream()
             if (-not $Http) {
-                # Dasselbe TCP-Ziel kann HTTP oder TLS sprechen; nur bei HTTPS den Stream umschliessen.
+                # Wrap the TCP stream only for HTTPS; the same endpoint can use HTTP or TLS.
                 $stream = [Net.Security.SslStream]::new($stream, $false, [Net.Security.RemoteCertificateValidationCallback]$callback)
             }
             try {
@@ -715,12 +1175,12 @@ function Test-YetiWebServer {
                 if (-not $Http) {
                     $stream.AuthenticateAsClient($TlsCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::DnsName, $false))
                 }
-                # HTTP/1.0 mit Connection: close vermeidet Chunk-Aufteilung beim Lesen der HTML-Antwort.
+                # HTTP/1.0 with Connection: close avoids chunk framing in the HTML response.
                 $request = [Text.Encoding]::ASCII.GetBytes("GET / HTTP/1.0`r`nHost: $HostName`r`nConnection: close`r`n`r`n")
                 $stream.Write($request, 0, $request.Length)
                 $reader = [IO.StreamReader]::new($stream)
                 try { $response = $reader.ReadToEnd() } finally { $reader.Dispose() }
-                # Die Startseite laedt den TSA-Signierer: der Thumbprint prueft auch dessen Schluesselzugriff.
+                # The home page loads the TSA signer, so its thumbprint also verifies key access.
                 if ($response -notmatch '^HTTP/1\.[01] 200 ' -or
                     -not $response.Contains("<code>$TsaThumbprint</code>")) {
                     throw 'Web server or TSA private-key access verification failed. Inspect the server Application event log.'
@@ -737,21 +1197,24 @@ function Test-YetiWebServer {
 function Stop-YetiServices {
     <#
     .SYNOPSIS
-    Stoppt den Server vor dem Monitor und wartet auf die Prozessfreigabe.
+    Stops the server before the monitor and waits for process shutdown.
     #>
     param([string[]]$Names = @('Yeti.TimeStamping.Server', 'Yeti.TimeStamping.ClockMonitor'))
     foreach ($name in @('Yeti.TimeStamping.Server', 'Yeti.TimeStamping.ClockMonitor')) {
         if ($name -notin $Names) { continue }
         $service = Get-Service -Name $name
-        if ($service.Status -ne 'Stopped') { Stop-Service -Name $name -ErrorAction Stop }
-        $service.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(30))
+        try {
+            if ($service.Status -ne 'Stopped') { Stop-Service -Name $name -ErrorAction Stop }
+            $service.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(30))
+        }
+        finally { $service.Dispose() }
     }
 }
 
 function Start-YetiServices {
     <#
     .SYNOPSIS
-    Startet Monitor und Server mit neuer Attestation und lokalem Web-Test.
+    Starts the monitor and server with a fresh attestation and a local web check.
     #>
     param($Server, [System.Security.Cryptography.X509Certificates.X509Certificate2]$TlsCertificate,
         [string[]]$Names = @('Yeti.TimeStamping.ClockMonitor', 'Yeti.TimeStamping.Server'))
@@ -769,6 +1232,7 @@ function Start-YetiServices {
     if ($probeHost -eq '*') { $probeHost = 'localhost' }
     elseif ($probeHost.StartsWith('*.')) { $probeHost = 'installation-check' + $probeHost.Substring(1) }
     $address = switch ($Server.WebServer.ListenAddress) {
+        '*' { '127.0.0.1' }
         '0.0.0.0' { '127.0.0.1' }
         '::' { '::1' }
         default { $Server.WebServer.ListenAddress }
@@ -781,13 +1245,13 @@ function Start-YetiServices {
 function Invoke-YetiTsaUpdate {
     <#
     .SYNOPSIS
-    Tauscht Programme mit Sicherung und Ruecknahme aus; Konfiguration und Daten bleiben erhalten.
+    Updates programs with backup and rollback while preserving configuration and data.
     #>
     [CmdletBinding(SupportsShouldProcess)]
     param([hashtable]$Settings, $Installation)
     $ErrorActionPreference = 'Stop'
     foreach ($name in $Settings.ExplicitParameters) {
-        if ($name -in @('CertificateThumbprint', 'TlsCertificateThumbprint', 'NtpServer', 'NtpPort',
+        if ($name -in @('TsaCertificateThumbprint', 'TlsCertificateThumbprint', 'NtpServer', 'NtpPort',
             'NtsServer', 'NtsPort', 'MinimumSources', 'MinimumNtsSources', 'DataDirectory',
             'Http', 'Port', 'AllowedHosts', 'PolicyOid')) {
             throw "Updates preserve existing configuration; parameter -$name is only supported for new installations."
@@ -821,6 +1285,8 @@ function Invoke-YetiTsaUpdate {
             throw 'The update package must be outside the installation and data directories.'
         }
     }
+    $logDirectories = Get-YetiLogDirectories -Server $server -Monitor $monitor -InstallDirectory $directory `
+        -DataDirectory $data -PackageDirectory $package
     $store = [Security.Cryptography.X509Certificates.X509Store]::new('My', [Security.Cryptography.X509Certificates.StoreLocation]::LocalMachine)
     $store.Open([Security.Cryptography.X509Certificates.OpenFlags]::ReadOnly)
     $certificates = @($store.Certificates)
@@ -832,7 +1298,8 @@ function Invoke-YetiTsaUpdate {
         }
         Get-YetiPrivateKeyPath $tsa | Out-Null
         if ($null -ne $tls) { Get-YetiPrivateKeyPath $tls | Out-Null }
-        Invoke-YetiProgramUpdate -Package $package -Installation $Installation -Server $server -TlsCertificate $tls -WhatIf:$WhatIfPreference
+        Invoke-YetiProgramUpdate -Package $package -Installation $Installation -Server $server -TlsCertificate $tls `
+            -LogDirectories $logDirectories -WhatIf:$WhatIfPreference
     }
     finally {
         foreach ($certificate in $certificates) { $certificate.Dispose() }
@@ -843,11 +1310,12 @@ function Invoke-YetiTsaUpdate {
 function Invoke-YetiProgramUpdate {
     <#
     .SYNOPSIS
-    Sichert beide Programmverzeichnisse und stellt sie bei Fehlern wieder her.
+    Backs up both program directories and restores them on failure.
     #>
     [CmdletBinding(SupportsShouldProcess)]
     param([string]$Package, $Installation, $Server,
-        [System.Security.Cryptography.X509Certificates.X509Certificate2]$TlsCertificate)
+        [System.Security.Cryptography.X509Certificates.X509Certificate2]$TlsCertificate,
+        [hashtable]$LogDirectories)
     $ErrorActionPreference = 'Stop'
     $directory = $Installation.Directory
     if (-not $PSCmdlet.ShouldProcess($directory, 'Back up and update both Yeti services; preserve configuration and data; verify startup')) { return }
@@ -871,6 +1339,7 @@ function Invoke-YetiProgramUpdate {
         }
         $servicesTouched = $true
         Stop-YetiServices
+        if ($null -ne $LogDirectories) { Initialize-YetiLogDirectories -Directories $LogDirectories }
         foreach ($component in @('Server', 'ClockMonitor')) {
             Move-Item -LiteralPath (Join-Path $directory $component) -Destination (Join-Path $backup $component)
             $oldMoved.Add($component)
@@ -881,6 +1350,7 @@ function Invoke-YetiProgramUpdate {
         Start-YetiServices -Server $Server -TlsCertificate $TlsCertificate
         Stop-YetiServices -Names $stopped
         [IO.Directory]::Delete($staging, $false)
+        Set-YetiServiceIntegration -Directory $directory -Port $Server.WebServer.Port
         Write-Host "Updated and verified both Yeti services. Previous service states restored. Backup: $backup"
     }
     catch {
@@ -906,23 +1376,23 @@ function Invoke-YetiProgramUpdate {
 function Invoke-YetiTsaInstallation {
     <#
     .SYNOPSIS
-    Fuehrt Vorpruefung, Neuinstallation, Dienststart und Abschlusspruefung aus.
+    Performs preflight checks, installation, service startup and final verification.
     .DESCRIPTION
-    Alle Vorpruefungen liegen vor ShouldProcess. Erst danach entstehen Dateien,
-    Dienste und Rechteaenderungen. Der innere Fehlerpfad nimmt nur die von diesem
-    Aufruf registrierten Dienste/Ereignisquellen und gesicherten Schluessel-ACLs
-    zurueck; Installationsdateien bleiben absichtlich zur Diagnose erhalten.
+    All preflight checks precede ShouldProcess. Only then are application files,
+    services and permissions changed. The inner failure path rolls back only
+    services/event sources created by this invocation and saved private-key ACLs.
+    Installation files are deliberately retained for diagnosis.
     .PARAMETER Settings
-    Hashtable mit den Skriptparametern; Schalter als Boolean. Die Funktion
-    aktualisiert bestaetigte Werte, normalisierte Pfade und gewaehlte Thumbprints.
+    Hashtable of script parameters, with switches represented as Boolean values.
+    Updated with confirmed values, normalized paths and selected thumbprints.
     #>
     [CmdletBinding(SupportsShouldProcess)]
     param([hashtable]$Settings)
     $ErrorActionPreference = 'Stop'
-    # Native sc.exe-Fehler werden im Wrapper behandelt; andere PowerShell-Fehler sind terminierend.
+    # The wrapper handles native sc.exe failures; other PowerShell errors terminate execution.
     $PSNativeCommandUseErrorActionPreference = $false
-    # 1. Policy-Eingabe, Plattform, Berechtigung und Neuinstallationsvoraussetzungen pruefen.
-    if (-not [string]::IsNullOrWhiteSpace($Settings.PolicyOid) -and -not (Test-YetiPolicyOid $Settings.PolicyOid)) {
+    # 1. Check policy input, platform, privileges and installation prerequisites.
+    if (-not $Settings.Uninstall -and -not [string]::IsNullOrWhiteSpace($Settings.PolicyOid) -and -not (Test-YetiPolicyOid $Settings.PolicyOid)) {
         throw 'Invalid PolicyOid. Supply a syntactically valid dotted-decimal OID.'
     }
     $windows = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
@@ -932,8 +1402,8 @@ function Invoke-YetiTsaInstallation {
         }
     })
     $explicitDirectory = if ('InstallDirectory' -in $Settings.ExplicitParameters) { $Settings.InstallDirectory } else { '' }
-    $existing = Get-YetiExistingInstallation -Services $services -InstallDirectory $explicitDirectory
-    if ($null -eq $existing -and $Settings.NonInteractive -and [string]::IsNullOrWhiteSpace($Settings.PolicyOid)) {
+    $existing = Get-YetiExistingInstallation -Services $services -InstallDirectory $explicitDirectory -ForUninstall:([bool]$Settings.Uninstall)
+    if (-not $Settings.Uninstall -and $null -eq $existing -and $Settings.NonInteractive -and [string]::IsNullOrWhiteSpace($Settings.PolicyOid)) {
         throw 'Non-interactive installation requires -PolicyOid.'
     }
     if (-not $windows) { throw 'This installer requires Windows.' }
@@ -941,11 +1411,15 @@ function Invoke-YetiTsaInstallation {
     try { $administrator = [Security.Principal.WindowsPrincipal]::new($identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) }
     finally { $identity.Dispose() }
     if (-not $administrator) { throw 'Run the installer in an elevated PowerShell, including for -WhatIf.' }
+    if ($Settings.Uninstall) {
+        Invoke-YetiTsaUninstall -Settings $Settings -Installation $existing -WhatIf:$WhatIfPreference
+        return
+    }
     if ($null -ne $existing) {
         Invoke-YetiTsaUpdate -Settings $Settings -Installation $existing -WhatIf:$WhatIfPreference
         return
     }
-    # Den Maschinenstore nur lesend oeffnen; Zertifikate und Store am Ende immer freigeben.
+    # Open the machine store read-only and always dispose the store and certificates afterward.
     $store = [Security.Cryptography.X509Certificates.X509Store]::new('My', [Security.Cryptography.X509Certificates.StoreLocation]::LocalMachine)
     $store.Open([Security.Cryptography.X509Certificates.OpenFlags]::ReadOnly)
     $certificates = @($store.Certificates)
@@ -953,8 +1427,8 @@ function Invoke-YetiTsaInstallation {
     $createdSources = [Collections.Generic.List[string]]::new()
     $originalKeyAcls = @{}
     try {
-        # 2. TSA-Zertifikat bestaetigen; TLS nur fuer HTTPS auswaehlen und die Auswahl festhalten.
-        $tsa = Select-YetiCertificate $certificates TSA $Settings.CertificateThumbprint -NonInteractive:$Settings.NonInteractive
+        # 2. Confirm the TSA certificate; select TLS only for HTTPS and retain the selection.
+        $tsa = Select-YetiCertificate $certificates TSA $Settings.TsaCertificateThumbprint -NonInteractive:$Settings.NonInteractive
         $tls = $null
         if (-not $Settings.Http) {
             $tls = Select-YetiCertificate $certificates TLS $Settings.TlsCertificateThumbprint -NonInteractive:$Settings.NonInteractive
@@ -962,30 +1436,30 @@ function Invoke-YetiTsaInstallation {
         elseif (-not [string]::IsNullOrWhiteSpace($Settings.TlsCertificateThumbprint)) {
             Write-Warning 'HTTP was explicitly selected; the TLS thumbprint is not used.'
         }
-        $Settings.CertificateThumbprint = $tsa.Thumbprint
+        $Settings.TsaCertificateThumbprint = $tsa.Thumbprint
         $Settings.TlsCertificateThumbprint = if ($null -ne $tls) { $tls.Thumbprint } else { '' }
         if ($null -eq $Settings.Port) { $Settings.Port = if ($Settings.Http) { 80 } else { 443 } }
         $protocol = if ($Settings.Http) { 'HTTP' } else { 'HTTPS' }
-        # Rueckfragen ueberschreiben Vorschlaege; unbeaufsichtigte Aufrufe verwenden die Parameterwerte.
+        # Prompts can override suggestions; unattended calls use the supplied parameter values.
         if (-not $Settings.NonInteractive) {
             $ntpDefault = if (@($Settings.NtpServer).Count -gt 0) { $Settings.NtpServer -join ',' } else { '-' }
             $ntsDefault = if (@($Settings.NtsServer).Count -gt 0) { $Settings.NtsServer -join ',' } else { '-' }
-            $ntpInput = Read-YetiDefault "NTP-Quellen (kommagetrennt; '-' fuer keine)" $ntpDefault
-            $ntsInput = Read-YetiDefault "NTS-KE-Quellen (kommagetrennt; '-' fuer keine)" $ntsDefault
+            $ntpInput = Read-YetiDefault "NTP sources (comma-separated; '-' for none)" $ntpDefault
+            $ntsInput = Read-YetiDefault "NTS-KE sources (comma-separated; '-' for none)" $ntsDefault
             $Settings.NtpServer = if ($ntpInput -eq '-') { @() } else { @($ntpInput.Split(',') | ForEach-Object { $_.Trim() }) }
             $Settings.NtsServer = if ($ntsInput -eq '-') { @() } else { @($ntsInput.Split(',') | ForEach-Object { $_.Trim() }) }
-            $Settings.NtpPort = [int](Read-YetiDefault 'NTP-Port' $Settings.NtpPort)
+            $Settings.NtpPort = [int](Read-YetiDefault 'NTP port' $Settings.NtpPort)
             if (@($Settings.NtsServer).Count -gt 0) {
-                $Settings.NtsPort = [int](Read-YetiDefault 'NTS-KE-TCP-Port' $Settings.NtsPort)
+                $Settings.NtsPort = [int](Read-YetiDefault 'NTS-KE TCP port' $Settings.NtsPort)
             }
             if (@($Settings.NtpServer).Count -ne 1 -or @($Settings.NtsServer).Count -gt 0) {
-                $Settings.MinimumSources = [int](Read-YetiDefault 'Mindestzahl konsistenter Quellen' $Settings.MinimumSources)
-                $Settings.MinimumNtsSources = [int](Read-YetiDefault 'Davon mindestens NTS-Quellen' $Settings.MinimumNtsSources)
+                $Settings.MinimumSources = [int](Read-YetiDefault 'Minimum number of agreeing sources' $Settings.MinimumSources)
+                $Settings.MinimumNtsSources = [int](Read-YetiDefault 'Minimum number of NTS sources within that quorum' $Settings.MinimumNtsSources)
             }
-            $Settings.InstallDirectory = Read-YetiDefault 'Installationsverzeichnis' $Settings.InstallDirectory
-            $Settings.Port = [int](Read-YetiDefault "$protocol-Port" $Settings.Port)
+            $Settings.InstallDirectory = Read-YetiDefault 'Installation directory' $Settings.InstallDirectory
+            $Settings.Port = [int](Read-YetiDefault "$protocol port" $Settings.Port)
         }
-        # 3. Eingaben, Portverfuegbarkeit und voneinander getrennte, neue lokale Zielpfade pruefen.
+        # 3. Validate input, port availability and separate, new local destination paths.
         $clockSettings = Get-YetiClockSettings $Settings
         if ($Settings.Port -lt 1 -or $Settings.Port -gt 65535 -or
             [string]::IsNullOrWhiteSpace($Settings.AllowedHosts)) { throw 'Invalid web port or AllowedHosts.' }
@@ -998,23 +1472,27 @@ function Invoke-YetiTsaInstallation {
             $Settings.DataDirectory.StartsWith($Settings.InstallDirectory + '\', [StringComparison]::OrdinalIgnoreCase)) {
             throw 'Installation and writable data directories must be separate.'
         }
-        # Ziele ausserhalb des Quellpakets verhindern Kopieren in die eigene Quelle.
+        # Destinations outside the package prevent copying into the source itself.
         $package = Get-YetiPackage $Settings.ProgramDirectory
         foreach ($destination in @($Settings.InstallDirectory, $Settings.DataDirectory)) {
             if ($destination.StartsWith($package.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) {
                 throw 'Installation and data directories must be outside the published package.'
             }
         }
-        # 4. Konfiguration im Speicher vorbereiten und echte Schluesselzugriffe/Dateipfade pruefen.
+        # 4. Prepare configuration in memory and verify actual key access and file paths.
         $server = Get-Content -LiteralPath (Join-Path $package 'Server\appsettings.json') -Raw | ConvertFrom-Json
         $monitor = Get-Content -LiteralPath (Join-Path $package 'ClockMonitor\appsettings.json') -Raw | ConvertFrom-Json
         $configurations = New-YetiConfigurations $server $monitor $Settings
+        $logDirectories = Get-YetiLogDirectories -Server $server -Monitor $monitor `
+            -InstallDirectory $Settings.InstallDirectory -DataDirectory $Settings.DataDirectory -PackageDirectory $package
         $keyPaths = @(Get-YetiPrivateKeyPath $tsa)
         if ($null -ne $tls) { $keyPaths += Get-YetiPrivateKeyPath $tls }
-        # Denselben Schluesselpfad nur einmal bearbeiten und fuer die Ruecknahme sichern.
+        # Process each key path once and save its permissions for rollback.
         $keyPaths = @($keyPaths | Select-Object -Unique)
         Write-Host "Install: $($Settings.InstallDirectory)"
         Write-Host "Attestation: $($server.Timestamping.ClockAttestationPath)"
+        Write-Host "Server logs: $($logDirectories.Server)"
+        Write-Host "Clock monitor logs: $($logDirectories.ClockMonitor)"
         if (@($clockSettings.Sources).Count -eq 0) {
             Write-Host "NTP: $($clockSettings.NtpServer):$($clockSettings.NtpPort)"
         }
@@ -1023,10 +1501,10 @@ function Invoke-YetiTsaInstallation {
             Write-Host "Clock quorum: $($clockSettings.MinimumSources) sources, including $($clockSettings.MinimumNtsSources) NTS."
         }
         Write-Host "${protocol}: $($Settings.Port)"
-        # Grenze zwischen Vorpruefung und Aenderungen: -WhatIf endet hier ohne Dateikopien/ACLs/Dienste.
+        # Preflight ends here: -WhatIf returns without copying files or changing ACLs/services.
         if (-not $PSCmdlet.ShouldProcess($Settings.InstallDirectory, 'Install and start both LocalService services; configure key and directory ACLs')) { return }
         try {
-            # 5. Neue Ziele zunaechst nur fuer SYSTEM/Admins oeffnen, dann Programme und JSON schreiben.
+            # 5. Initially restrict new destinations to SYSTEM/Admins, then write programs and JSON.
             [IO.Directory]::CreateDirectory($Settings.InstallDirectory) | Out-Null
             Set-YetiDirectoryAcl $Settings.InstallDirectory
             [IO.Directory]::CreateDirectory($Settings.DataDirectory) | Out-Null
@@ -1034,14 +1512,14 @@ function Invoke-YetiTsaInstallation {
             foreach ($component in @('Server', 'ClockMonitor')) {
                 Copy-Item -LiteralPath (Join-Path $package $component) -Destination $Settings.InstallDirectory -Recurse
             }
-            # UTF-8 ohne BOM ist unter Windows PowerShell 5.1 und PowerShell 7 identisch lesbar.
+            # UTF-8 without a BOM is readable in both Windows PowerShell 5.1 and PowerShell 7.
             $encoding = [Text.UTF8Encoding]::new($false)
             [IO.File]::WriteAllText((Join-Path $Settings.InstallDirectory 'Server\appsettings.json'),
                 ($configurations.Server | ConvertTo-Json -Depth 32), $encoding)
             [IO.File]::WriteAllText((Join-Path $Settings.InstallDirectory 'ClockMonitor\appsettings.json'),
                 ($configurations.Monitor | ConvertTo-Json -Depth 32), $encoding)
-            # 6. Dienste mit LocalService, Ereignisquellen, Abhaengigkeit und Wiederanlauf registrieren.
-            # Nur neu erstellte Registrierungen werden fuer eine moegliche Ruecknahme vermerkt.
+            # 6. Register LocalService services, event sources, dependency and recovery settings.
+            # Track only newly created registrations for possible rollback.
             $credential = [Management.Automation.PSCredential]::new('NT AUTHORITY\LocalService', [Security.SecureString]::new())
             foreach ($component in @('ClockMonitor', 'Server')) {
                 $name = "Yeti.TimeStamping.$component"
@@ -1056,13 +1534,13 @@ function Invoke-YetiTsaInstallation {
                 if ($component -eq 'Server') { $arguments.DependsOn = 'Yeti.TimeStamping.ClockMonitor' }
                 New-Service @arguments | Out-Null
                 $createdServices.Add($name)
-                # unrestricted aktiviert die individuelle Dienst-SID im Prozess-Token, nicht Vollzugriff.
+                # unrestricted enables the individual service SID in its process token, not full control.
                 Invoke-YetiSc @('sidtype', $name, 'unrestricted')
                 Invoke-YetiSc @('failure', $name, 'reset=', '86400', 'actions=', 'restart/5000/restart/15000/restart/60000')
                 Invoke-YetiSc @('failureflag', $name, '1')
             }
-            # 7. Rechte ueber individuelle Dienst-SIDs trennen, obwohl beide LocalService verwenden.
-            # Beide lesen Programme; nur der Monitor darf Attestation-Daten schreiben.
+            # 7. Separate permissions by service SID, although both services run as LocalService.
+            # Both read programs; only the monitor can write attestation data.
             $serverSid = [Security.Principal.NTAccount]::new('NT SERVICE', 'Yeti.TimeStamping.Server').Translate([Security.Principal.SecurityIdentifier])
             $monitorSid = [Security.Principal.NTAccount]::new('NT SERVICE', 'Yeti.TimeStamping.ClockMonitor').Translate([Security.Principal.SecurityIdentifier])
             Set-YetiDirectoryAcl $Settings.InstallDirectory @{
@@ -1073,8 +1551,9 @@ function Invoke-YetiTsaInstallation {
                 $serverSid.Value = [Security.AccessControl.FileSystemRights]::ReadAndExecute
                 $monitorSid.Value = [Security.AccessControl.FileSystemRights]::Modify
             }
-            # Schluessel-ACLs nicht ersetzen: vorherige DACL sichern und nur Server-Leserecht hinzufuegen.
-            # Der Monitor und das allgemeine LocalService-Konto erhalten keinen neuen Schluesselzugriff.
+            Initialize-YetiLogDirectories -Directories $logDirectories -ServerSid $serverSid.Value -MonitorSid $monitorSid.Value
+            # Preserve key ACLs: save the current DACL and add only server read access.
+            # Neither the monitor nor the general LocalService account receives new key access.
             foreach ($path in $keyPaths) {
                 $acl = Get-Acl -LiteralPath $path
                 $originalKeyAcls[$path] = $acl.GetSecurityDescriptorSddlForm([Security.AccessControl.AccessControlSections]::Access)
@@ -1084,15 +1563,16 @@ function Invoke-YetiTsaInstallation {
                 $acl.AddAccessRule($rule)
                 Set-Acl -LiteralPath $path -AclObject $acl
             }
-            # 8. Erst Monitor und gueltige Attestation, dann TSA und dessen lokaler HTTP-/HTTPS-Test.
+            # 8. Start the monitor, await a valid attestation, then start and locally verify the TSA.
             Start-YetiServices -Server $server -TlsCertificate $tls
+            Set-YetiServiceIntegration -Directory $Settings.InstallDirectory -Port $Settings.Port
             Write-Host 'Installed and verified: Yeti.TimeStamping.ClockMonitor and Yeti.TimeStamping.Server (LocalService).'
         }
         catch {
-            # Originalfehler aufbewahren. Ruecknahmefehler melden, ohne den urspruenglichen Fehler zu verdecken.
+            # Preserve the original failure; report rollback errors without masking it.
             $failure = $_
             Write-Warning "Installation failed: $failure. Rolling back service registrations and private-key ACLs."
-            # Umgekehrte Reihenfolge stoppt/entfernt den abhaengigen Server vor dem Monitor.
+            # Reverse order stops/removes the dependent server before the monitor.
             for ($index = $createdServices.Count - 1; $index -ge 0; $index--) {
                 $name = $createdServices[$index]
                 try {
@@ -1105,7 +1585,7 @@ function Invoke-YetiTsaInstallation {
                 }
                 catch { Write-Warning "Service rollback failed for ${name}: $_" }
             }
-            # Nur den gesicherten Zugriffsregelteil (DACL) wiederherstellen, nicht Besitzer oder Auditregeln.
+            # Restore only the saved access rules (DACL), not the owner or audit rules.
             foreach ($path in $originalKeyAcls.Keys) {
                 try {
                     $acl = Get-Acl -LiteralPath $path
@@ -1114,12 +1594,12 @@ function Invoke-YetiTsaInstallation {
                 }
                 catch { Write-Warning "Private-key ACL rollback failed for ${path}: $_" }
             }
-            # Bereits vorher vorhandene Ereignisquellen bleiben unangetastet.
+            # Leave pre-existing event sources untouched.
             foreach ($name in $createdSources) {
                 try { [Diagnostics.EventLog]::DeleteEventSource($name) }
                 catch { Write-Warning "Event source rollback failed for ${name}: $_" }
             }
-            # Keine automatische Dateiloeschung: Diagnose erhalten und Wiederholungsinstallation bewusst vorbereiten.
+            # Retain files for diagnosis; a retry requires explicit preparation.
             Write-Warning "Files remain in $($Settings.InstallDirectory) and $($Settings.DataDirectory). Review and remove them manually before retrying."
             throw $failure
         }
@@ -1130,12 +1610,12 @@ function Invoke-YetiTsaInstallation {
     }
 }
 
-# Direkt ausgefuehrt: Parameter fuer den Installationsablauf sammeln und -WhatIf weiterreichen.
-# Dot-Sourcing (". .\Install-YetiTsa.ps1"): nur Hilfsfunktionen laden, z.B. fuer Tests/Get-Help.
+# Direct execution collects installation settings and forwards -WhatIf.
+# Dot-sourcing (". .\Install-YetiTsa.ps1") loads helpers only, for example for tests/Get-Help.
 if ($MyInvocation.InvocationName -ne '.') {
     Invoke-YetiTsaInstallation -Settings @{
-        CertificateThumbprint = $CertificateThumbprint; TlsCertificateThumbprint = $TlsCertificateThumbprint
-        NonInteractive = [bool]$NonInteractive; NtpServer = $NtpServer; NtpPort = $NtpPort
+        TsaCertificateThumbprint = $TsaCertificateThumbprint; TlsCertificateThumbprint = $TlsCertificateThumbprint
+        NonInteractive = [bool]$NonInteractive; Uninstall = [bool]$Uninstall; NtpServer = $NtpServer; NtpPort = $NtpPort
         NtsServer = $NtsServer; NtsPort = $NtsPort; MinimumSources = $MinimumSources; MinimumNtsSources = $MinimumNtsSources
         InstallDirectory = $InstallDirectory; DataDirectory = $DataDirectory; ProgramDirectory = $ProgramDirectory
         Http = [bool]$Http; Port = $Port; AllowedHosts = $AllowedHosts; PolicyOid = $PolicyOid

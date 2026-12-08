@@ -97,8 +97,10 @@ public sealed class NtsTests
         Assert.Throws<ClockMeasurementException>(() => NtsProtocol.ParseKeyExchangeResponse(packet, "127.0.0.1"));
     }
 
-    [Fact]
-    public async Task Tls13ExporterAndAuthenticatedUdpWorkTogetherAndReuseCookies()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Tls13ExporterAndAuthenticatedUdpWorkTogetherAndReuseCookies(bool includeServerName)
     {
         using var certificate = CreateCertificate();
         var listener = new TcpListener(IPAddress.Loopback, 0);
@@ -106,7 +108,8 @@ public sealed class NtsTests
         using var udp = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var source = new ClockSourceOptions { Protocol = "nts", Server = "localhost", Port = ((IPEndPoint)listener.LocalEndpoint).Port };
-        var server = ServeKeyExchangeAsync(listener, certificate, ((IPEndPoint)udp.Client.LocalEndPoint!).Port, timeout.Token);
+        var server = ServeKeyExchangeAsync(listener, certificate, ((IPEndPoint)udp.Client.LocalEndPoint!).Port,
+            timeout.Token, includeServerName: includeServerName);
         using var probe = new NtsClockProbe(source, Options.Create(new ClockMonitorOptions
         {
             TimeoutSeconds = 5, MaximumRoundTripMilliseconds = 1000, MaximumRootDistanceMilliseconds = 1000
@@ -138,7 +141,8 @@ public sealed class NtsTests
         {
             timeout.Cancel();
             listener.Stop();
-            await volley.WaitAsync(TimeSpan.FromSeconds(5));
+            try { await volley.WaitAsync(TimeSpan.FromSeconds(5)); }
+            catch (OperationCanceledException) when (timeout.IsCancellationRequested) { }
         }
     }
 
@@ -238,7 +242,8 @@ public sealed class NtsTests
     }
 
     private static async Task<(byte[] ClientKey, byte[] ServerKey)> ServeKeyExchangeAsync(TcpListener listener,
-        X509Certificate2 certificate, int udpPort, CancellationToken token, string alpn = "ntske/1", bool tls12 = false)
+        X509Certificate2 certificate, int udpPort, CancellationToken token, string alpn = "ntske/1", bool tls12 = false,
+        bool includeServerName = true)
     {
         using var client = await listener.AcceptTcpClientAsync(token);
         using var registration = token.Register(client.Dispose);
@@ -256,7 +261,8 @@ public sealed class NtsTests
                 WriteRecord(response, 0x8001, [0, 0]);
                 WriteRecord(response, 4, [0, 15]);
                 for (var index = 0; index < 8; index++) WriteRecord(response, 5, new byte[32]);
-                WriteRecord(response, 6, "127.0.0.1"u8.ToArray());
+                if (includeServerName)
+                    WriteRecord(response, 6, "127.0.0.1"u8.ToArray());
                 var port = new byte[2];
                 BinaryPrimitives.WriteUInt16BigEndian(port, (ushort)udpPort);
                 WriteRecord(response, 7, port);

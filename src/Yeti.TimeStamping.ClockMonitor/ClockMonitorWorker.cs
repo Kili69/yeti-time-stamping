@@ -34,6 +34,7 @@ public sealed class ClockMonitorWorker(INtpClockProbe probe, AttestationWriter w
     {
         try
         {
+            logger.LogDebug("Starting clock measurement.");
             var measurement = await probe.MeasureAsync(cancellationToken);
             NtpProtocol.ValidateMeasurement(measurement, options.Value);
             await writer.WriteAsync(measurement, cancellationToken);
@@ -56,6 +57,7 @@ public sealed class ClockMonitorWorker(INtpClockProbe probe, AttestationWriter w
         try
         {
             writer.Invalidate();
+            logger.LogDebug("Clock attestation invalidated.");
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {

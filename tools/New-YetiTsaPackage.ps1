@@ -5,7 +5,7 @@
 Erstellt direkt installierbare ZIP-Pakete fuer Windows x64 und ARM64.
 .DESCRIPTION
 Publiziert beide Dienste mit allen Abhaengigkeiten und .NET-Runtimes und legt
-Install-YetiTsa.ps1 sowie README.md bei. Nur der Build-Rechner benoetigt das
+Install-YetiTsa.ps1, README.md sowie LICENSE bei. Nur der Build-Rechner benoetigt das
 .NET-10-SDK. Auf dem Zielrechner werden weder SDK noch separat installierte
 .NET-Runtimes benoetigt. Zertifikate und private Schluessel sind nicht enthalten.
 .PARAMETER Runtime
@@ -66,6 +66,7 @@ try {
         Get-YetiPackage $package -RequireSelfContained | Out-Null
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Install-YetiTsa.ps1') -Destination $package
         Copy-Item -LiteralPath (Join-Path $root 'README.md') -Destination $package
+        Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination $package
         $archive = Join-Path $output "yeti-time-stamping-$rid.zip"
         [IO.Compression.ZipFile]::CreateFromDirectory($package, $archive, [IO.Compression.CompressionLevel]::Optimal, $false)
         [pscustomobject]@{ Runtime = $rid; PackageDirectory = $package; Archive = $archive }

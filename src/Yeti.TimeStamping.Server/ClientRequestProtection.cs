@@ -14,7 +14,7 @@ public sealed class ClientRequestProtection(IOptions<TsaOptions> options, TimePr
 
     public Admission TryEnter(IPAddress address)
     {
-        address = Normalize(address);
+        address = ClientKey(address);
         lock (gate)
         {
             if (!clients.TryGetValue(address, out var state))
@@ -24,7 +24,14 @@ public sealed class ClientRequestProtection(IOptions<TsaOptions> options, TimePr
                     foreach (var pair in clients.Where(pair => !pair.Value.Active && Remaining(pair.Value) <= 0).ToArray())
                         clients.Remove(pair.Key);
                     if (clients.Count >= MaximumTrackedClients)
-                        return new Admission(false, true, options.Value.ClientRequestIntervalSeconds);
+                    {
+                        // Evict the longest-completed cooldown so new clients are not locked out; only all-active tables are full.
+                        var oldest = clients.Where(pair => !pair.Value.Active)
+                            .OrderBy(pair => pair.Value.CompletedAt).Select(pair => pair.Key).Cast<IPAddress?>().FirstOrDefault();
+                        if (oldest is null)
+                            return new Admission(false, true, options.Value.ClientRequestIntervalSeconds);
+                        clients.Remove(oldest);
+                    }
                 }
                 state = new ClientState();
                 clients.Add(address, state);
@@ -42,7 +49,7 @@ public sealed class ClientRequestProtection(IOptions<TsaOptions> options, TimePr
     {
         lock (gate)
         {
-            var state = clients[Normalize(address)];
+            var state = clients[ClientKey(address)];
             state.CompletedAt = timeProvider.GetTimestamp();
             state.HasCompleted = true;
             state.Active = false;
@@ -53,6 +60,17 @@ public sealed class ClientRequestProtection(IOptions<TsaOptions> options, TimePr
         ? options.Value.ClientRequestIntervalSeconds - timeProvider.GetElapsedTime(state.CompletedAt).TotalSeconds : 0;
 
     private static IPAddress Normalize(IPAddress address) => address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
+
+    // IPv6 clients usually control a whole /64, so the cooldown is tracked per /64 rather than per address.
+    private static IPAddress ClientKey(IPAddress address)
+    {
+        address = Normalize(address);
+        if (address.AddressFamily != System.Net.Sockets.AddressFamily.InterNetworkV6)
+            return address;
+        var bytes = address.GetAddressBytes();
+        Array.Clear(bytes, 8, 8);
+        return new IPAddress(bytes);
+    }
 
     public sealed record Admission(bool Allowed, bool CapacityExhausted, int RetryAfterSeconds);
 

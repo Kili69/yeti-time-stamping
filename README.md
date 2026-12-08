@@ -4,7 +4,7 @@
 
 <p align="center"><img src="./src/Yeti.TimeStamping.Server/wwwroot/images/yeti-logo.png" alt="yeti-time-stamping Logo" width="180"></p>
 <p align="center"><strong>Anonymous RFC 3161 timestamps for Windows, signed through the local certificate store.</strong></p>
-<p align="center"><a href="#12-update"><img src="https://img.shields.io/badge/version%20format-1.yyyyMMddNN-0A66C2" alt="Component version format 1.yyyyMMddNN"></a> <img src="https://img.shields.io/badge/platform-Windows-0078D4" alt="Windows"> <img src="https://img.shields.io/badge/.NET-10-512BD4?logo=dotnet&logoColor=white" alt=".NET 10"> <img src="https://img.shields.io/badge/PowerShell-5.1%20%2F%207-5391FE?logo=powershell&logoColor=white" alt="Windows PowerShell 5.1 or PowerShell 7"></p>
+<p align="center"><a href="developer.md#update"><img src="https://img.shields.io/badge/version%20format-1.yyyyMMddNN-0A66C2" alt="Component version format 1.yyyyMMddNN"></a> <img src="https://img.shields.io/badge/platform-Windows-0078D4" alt="Windows"> <img src="https://img.shields.io/badge/.NET-10-512BD4?logo=dotnet&logoColor=white" alt=".NET 10"> <img src="https://img.shields.io/badge/PowerShell-5.1%20%2F%207-5391FE?logo=powershell&logoColor=white" alt="Windows PowerShell 5.1 or PowerShell 7"></p>
 <p align="center">C# · ASP.NET Core · .NET 10 · PowerShell · Windows Services</p>
 
 ---
@@ -15,7 +15,7 @@
 
 ## In this article
 
-<p align="center"><a href="#3-quick-start">Quick start</a> &bull; <a href="#4-how-it-works">Architecture</a> &bull; <a href="#5-prerequisites">Prerequisites</a> &bull; <a href="#6-installation">Installation</a> &bull; <a href="#7-configuration">Configuration</a> &bull; <a href="#9-reliable-time">Time sources</a> &bull; <a href="#12-update">Update</a> &bull; <a href="#13-troubleshooting">Troubleshooting</a> &bull; <a href="#16-further-documentation">Documentation</a></p>
+<p align="center"><a href="#3-quick-start">Quick start</a> &bull; <a href="#4-how-it-works">Architecture</a> &bull; <a href="#5-prerequisites">Prerequisites</a> &bull; <a href="#6-installation">Installation</a> &bull; <a href="#7-configuration">Configuration</a> &bull; <a href="#9-reliable-time">Time sources</a> &bull; <a href="developer.md#update">Update</a> &bull; <a href="#11-troubleshooting">Troubleshooting</a> &bull; <a href="#14-further-documentation">Documentation</a></p>
 
 <details>
 <summary><b>All sections</b></summary>
@@ -30,13 +30,11 @@
 8. [Certificates and key access](#8-certificates-and-key-access)
 9. [Reliable time](#9-reliable-time)
 10. [Client usage and protocol](#10-client-usage-and-protocol)
-11. [Public status page](#11-public-status-page)
-12. [Update](#12-update)
-13. [Troubleshooting](#13-troubleshooting)
-14. [Security and limitations](#14-security-and-limitations)
-15. [Contributing and support](#15-contributing-and-support)
-16. [Further documentation](#16-further-documentation)
-17. [License](#17-license)
+11. [Troubleshooting](#11-troubleshooting)
+12. [Security and limitations](#12-security-and-limitations)
+13. [Contributing and support](#13-contributing-and-support)
+14. [Further documentation](#14-further-documentation)
+15. [License](#15-license)
 
 </details>
 
@@ -138,13 +136,11 @@ For source builds and development tools, use the [developer prerequisites](devel
 
 <a id="beide-windows-dienste-automatisch-installieren-oder-aktualisieren"></a>
 
-### Install both Windows services
-
-1. Obtain the package matching your target architecture from your build/release process:
+1. Download the package matching your target architecture from [Releases](https://github.com/Kili69/yeti-time-stamping/releases):
    `yeti-time-stamping-win-x64.zip` or `yeti-time-stamping-win-arm64.zip`.
-   Package creation is documented in [Publish and package](developer.md#publish-and-package); CI does not automatically create GitHub Releases.
+   The first packages have not been published yet.
 2. Extract the complete ZIP, for example to `C:\Packages\yeti-time-stamping`.
-   It contains `Install-YetiTsa.ps1`, `README.md`, `Server` and `ClockMonitor`, including runtime dependencies, web assets and JSON templates.
+   It contains `Install-YetiTsa.ps1`, `README.md`, `LICENSE`, `Server` and `ClockMonitor`, including runtime dependencies, web assets and JSON templates.
    Certificates and private keys are never included.
 3. Provision the certificates and review the time sources. Open an **administrative PowerShell** and inspect the help:
 
@@ -181,10 +177,10 @@ The [installer](tools/Install-YetiTsa.ps1) supports these new-installation setti
 | Parameter | Description | Default |
 |---|---|---|
 | `-PolicyOid` | Operator-controlled TSA policy; required for a non-interactive new installation | Interactive mode may retain a valid package value |
-| `-CertificateThumbprint` | Explicit TSA selection; alias `-Thumbprint` | Suitable certificate with latest `NotAfter` |
+| `-TsaCertificateThumbprint` | Explicit TSA selection; compatibility aliases `-CertificateThumbprint` and `-Thumbprint` | Suitable machine-trusted certificate with latest `NotAfter` |
 | `-TlsCertificateThumbprint` | Separate HTTPS certificate | Interactive selection; non-interactive latest suitable `NotAfter` |
 | `-InstallDirectory` | New local program directory | `%ProgramFiles%\yeti-time-stamping` |
-| `-DataDirectory` | New, non-overlapping local attestation directory | `%ProgramData%\yeti-time-stamping` |
+| `-DataDirectory` | New, non-overlapping local attestation and default log directory | `%ProgramData%\yeti-time-stamping` |
 | `-ProgramDirectory` | Published source directory containing both components | Installer directory |
 | `-Port` | Listener port; alias `-HttpsPort` | HTTPS 443; HTTP 80 |
 | `-Http` | Explicitly use HTTP instead of HTTPS, not an additional listener | Off |
@@ -196,9 +192,21 @@ The [installer](tools/Install-YetiTsa.ps1) supports these new-installation setti
 | `-WhatIf` | Validate and preview without changes | Off |
 
 Thumbprints are optional even for unattended installation. Invalid explicit selections fail rather than falling back.
+The installer uses English prompts/help and clearly separates **TSA signing** from
+**TLS/HTTPS** certificate selection. TSA candidates must pass machine-context
+chain validation, including timestamping usage and revocation checks. Untrusted
+candidates are skipped with their thumbprint and chain status; an explicitly
+selected untrusted certificate is rejected. Configure verified CA certificates in
+the machine's trusted-root/intermediate stores and allow required CRL/OCSP access.
+The installer never imports trust anchors or bypasses validation failures.
 The installer checks OID syntax, not ownership: use at least two decimal components without signs, spaces or leading zeros; first component 0, 1 or 2, second at most 39 when the first is 0 or 1.
-The installed listener binds `0.0.0.0`; it does not retain the development loopback endpoint.
-It does not configure firewall rules, certificate trust or W32Time.
+The installed listener uses `ListenAddress: "*"` for all available IPv4/IPv6 addresses, as does the source template.
+Installation and updates add descriptions for both services and maintain the
+`Yeti.TimeStamping.Server.Inbound` Windows Firewall rule: inbound TCP on the
+configured port, limited to the TSA executable/service, on all network profiles.
+Restrict remote addresses/profiles as required; updates reset the profile to all.
+Domain policy or upstream firewalls can still block access. Certificate trust
+and W32Time are not configured.
 
 For custom sources, replace the reserved example hostnames with real trusted sources:
 
@@ -217,7 +225,31 @@ For explicit protected-network HTTP, use `-Http -Port 8080`; no TLS certificate 
 Existing target directories and occupied listener ports block a new installation.
 Failures roll back newly registered services/event sources and private-key ACL changes; files remain for inspection and rollback errors are reported.
 Framework-dependent published programs are also supported, but require installed .NET 10 and ASP.NET Core runtimes, which the installer checks.
-For existing services, use [Update](#12-update), not the new-installation parameters.
+For existing services, use [Update](developer.md#update), not the new-installation parameters.
+
+### Uninstall
+
+Run as administrator, using the installer script (no published binaries required):
+
+```powershell
+.\Install-YetiTsa.ps1 -Uninstall -WhatIf
+.\Install-YetiTsa.ps1 -Uninstall
+```
+
+> [!CAUTION]
+> Uninstall permanently deletes both services, their programs, configuration,
+> attestation data, log directories and update backups. It also removes the managed
+> firewall rule, event sources and server-SID private-key grants. Certificates,
+> private keys and existing Application event log entries are retained.
+
+Review the listed paths and type `YES` to confirm. `-NonInteractive` skips this
+confirmation. Paths come from service registrations and installed configuration;
+do not supply installation settings such as `-Port` or `-DataDirectory`.
+If services were already removed, supply the original `-InstallDirectory`.
+The installed configuration must still exist; missing certificates produce an
+explicit warning when key-permission cleanup is impossible.
+Protected directories, Git repositories and junction/symlink trees are rejected.
+Deletions are not rolled back; inspect any error and remaining paths before retrying.
 
 <details>
 <summary><b>Manual clock-monitor registration</b></summary>
@@ -225,6 +257,7 @@ For existing services, use [Update](#12-update), not the new-installation parame
 Prefer the installer above for coordinated service and key permissions.
 For a manual monitor installation, copy published files to `C:\Services\Yeti.TimeStamping.ClockMonitor`, configure its JSON, and create/restrict the local attestation directory yourself.
 Match the server and monitor paths; grant monitor write and server read access.
+Create a separate protected log directory and grant the monitor write access to it.
 Ensure the required runtime is installed for framework-dependent output.
 Then run in an administrative PowerShell:
 
@@ -269,9 +302,9 @@ Colon notation below means nested JSON objects; escape backslashes as `\\` insid
 
 | JSON key | Meaning and default |
 |---|---|
-| `Timestamping:CertificateThumbprint` | Explicit TSA SHA-1 thumbprint: 40 hex characters, no spaces; SHA-1 selects the certificate, not the signing algorithm |
+| `Timestamping:CertificateThumbprint` | Empty in the template; configure 40 hex characters without spaces. SHA-1 selects the certificate, not the signing algorithm |
 | `Timestamping:CertificateStoreName` | Store name; `My` |
-| `Timestamping:CertificateStoreLocation` | `LocalMachine` option default and installer choice; source template uses `CurrentUser` of the running account |
+| `Timestamping:CertificateStoreLocation` | `LocalMachine`, including the source template and installer; suitable for `LocalService` with private-key permission |
 | `Timestamping:PolicyOid` | Operator-controlled policy OID; no usable production default |
 | `Timestamping:ClockAttestationPath` | Absolute local path matching the monitor |
 | `Timestamping:ClockAttestationMaxAgeSeconds` | Maximum age; 60 seconds |
@@ -281,9 +314,50 @@ Colon notation below means nested JSON objects; escape backslashes as `\\` insid
 | `Timestamping:BannedIpAddressesOrRanges` | IPv4/IPv6 addresses or canonical CIDR networks; empty list |
 | `WebServer:Protocol` | Exactly one `https` (default) or explicit `http` listener |
 | `WebServer:Port` | 1-65535; absent value uses HTTPS 443 / HTTP 80; source template explicitly uses 7102 |
-| `WebServer:ListenAddress` | Bind IP; default/source template `127.0.0.1`, installer `0.0.0.0` |
-| `WebServer:CertificateThumbprint` | Optional TLS selection in `LocalMachine\My`; otherwise latest suitable `NotAfter` |
-| `AllowedHosts` | Semicolon-separated accepted hostnames; source template `localhost;127.0.0.1`, installer `*` |
+| `WebServer:ListenAddress` | `*` by default: all available IPv4/IPv6 interfaces; an explicit IP restricts binding |
+| `WebServer:CertificateThumbprint` | Empty by default; optional TLS selection in `LocalMachine\My`, otherwise latest suitable `NotAfter` |
+| `AllowedHosts` | Semicolon-separated accepted hostnames; default `*` allows every host header, not just trusted clients |
+
+### Logging
+
+Both Windows services write **Information, Warning, Error and Critical** messages to
+**Windows Logs > Application**, using `Yeti.TimeStamping.Server` and
+`Yeti.TimeStamping.ClockMonitor` as event sources. The installer registers these sources.
+Console runs do not write Windows events.
+
+Both services also write **Debug and higher** messages to UTF-8 files, including UTC
+timestamps, categories and exception details:
+
+| Service | Default `Logging:File:Path` |
+|---|---|
+| Server | `%ProgramData%\yeti-time-stamping\Logs\Server\server.log` |
+| Clock monitor | `%ProgramData%\yeti-time-stamping\Logs\ClockMonitor\clock-monitor.log` |
+
+The active `.log` never grows beyond **1 MiB (1,048,576 bytes)**. Before it would
+overflow, its contents are copied to the same filename with extension `.save`,
+replacing the previous backup, and the active file is emptied. An oversized
+individual entry is split on UTF-8 character boundaries. Only the current file
+and one backup are retained; this is diagnostic logging, not an archival audit trail.
+
+Set `Logging:File:Path` in each service's existing `appsettings.json` to an absolute
+local `.log` path, then restart. Environment variables inside this path are expanded.
+For example, merge this into the server's existing `Logging` object:
+
+```json
+"File": {
+  "Path": "D:\\YetiLogs\\Server\\server.log",
+  "LogLevel": {
+    "Default": "Debug"
+  }
+}
+```
+
+Each service needs its own dedicated directory. The installer provisions protected
+directories and grants only the corresponding service SID write access; the server's
+attestation access remains read-only. For new installations, `-DataDirectory` also
+relocates the default log subdirectories; explicitly customized log paths are preserved.
+When changing a deployed path manually, provision its directory/ACLs before restarting.
+Invalid paths or write/rotation errors are reported rather than silently discarding logs.
 
 ### IP bans and request admission
 
@@ -302,15 +376,15 @@ Bans cover the whole server, including the public page and health endpoint, retu
 CIDR entries must identify the network, for example `192.0.2.0/24`, not `192.0.2.5/24`; invalid entries prevent startup.
 IPv4-mapped IPv6 peers are handled as IPv4.
 
-Client identity is the **direct peer IP**, not `Forwarded` or `X-Forwarded-For`.
+Client identity is the **direct peer IP** (IPv6 clients are tracked per /64), not `Forwarded` or `X-Forwarded-For`.
 Clients behind the same NAT share a cooldown. Trusted reverse-proxy handling is not enabled automatically.
 Only one admitted `/tsa` request per IP may run at a time; the cooldown starts on completion, including protocol, transport or signing failures.
 HTTP 429 includes `Retry-After`; rejected retries do not extend the cooldown, and there is no queue.
 Timing uses a monotonic clock.
 
 Client state is in-memory, capped at 10,000 entries, with expired inactive entries removed as needed.
-When full, new clients receive HTTP 503. Restarting clears cooldowns, not file-based bans.
-The global minute limit remains additional and per-instance; these controls do not replace edge or distributed DDoS protection.
+When full, the oldest completed cooldown is evicted; new clients receive HTTP 503 only if all entries are running requests. Restarting clears cooldowns, not file-based bans.
+The global minute limit remains additional and per-instance and is charged only for requests that passed validation and reach signing; these controls do not replace edge or distributed DDoS protection.
 
 <a id="clock-monitor-konfigurieren"></a>
 
@@ -385,6 +459,9 @@ Do not delete that lock file while running.
 ## 8. Certificates and key access
 
 ### TSA signing certificate
+
+The [TSA certificate guide](README-TSA-CERTIFICATES.md) covers standalone and
+enterprise AD CS enrollment with a machine-context key in `LocalMachine\My`.
 
 1. Create a dedicated RSA key of at least 2048 bits, preferably 3072, on the target host; prefer a non-exportable key.
    Submit a CSR to your CA and associate the issued certificate with the local private key.
@@ -462,59 +539,7 @@ That listener is not enabled by default and is not a recommendation for external
 - Positive random serial numbers have up to 160 bits; uniqueness is probabilistic. Strict global sequencing would require a transactional cross-instance serial-number store before production.
 - `/health/live` proves process liveness only. Monitor time sources, certificates and key access, and externally verify real requests for readiness.
 
-## 11. Public status page
-
-The anonymous home page shows Yeti branding, the loaded server assembly's product version, process-local counters and public TSA certificate facts:
-subject, issuer, serial number, SHA-1 thumbprint, SHA-256 fingerprint, UTC validity and RSA key size.
-It does not reveal the private key's storage/protection details.
-The configured policy OID is displayed without making an unverified compliance claim.
-
-The highest-priority accepted `Accept-Language` selects German for `de` and German regional variants; otherwise English, including absent/invalid headers.
-Quality weights are honored and `q=0` is ignored.
-Cookies and query parameters do not override language.
-Labels/example placeholders are localized; certificate data, OID, UTC format and version are unchanged.
-
-## 12. Update
-
-The header badge shows the **version format**, not a published release:
-`<major>.<yyyyMMdd><counter>`; the shared major is currently `1`, counters are independent for each component and reset daily in UTC (`01`-`99`).
-Non-`main` branches append a branch suffix. This is not Semantic Versioning.
-See [changelog](changelog.md) for changes and [Versioning and CI](developer.md#versioning-and-ci) for build/release details.
-
-> [!CAUTION]
-> Automatic updates support only `Yeti.TimeStamping.Server` and `Yeti.TimeStamping.ClockMonitor`.
-> Legacy `TimeStamping.Server` / `TimeStamping.ClockMonitor` services are rejected before changes.
-> Plan a fresh installation with new service-SID permissions; do not delete certificates or private keys.
-
-1. Review release notes and prepare required configuration migrations; updates do not merge new JSON defaults.
-   For legacy installations, back up configuration, retire/remove old services, prepare new file/key permissions and deliberately remove obsolete SID grants.
-   JSON section names such as `Timestamping` and `ClockMonitor` remain unchanged.
-2. Extract the new package **outside both the installation and data directories**.
-3. Run its installer as administrator:
-
-   ```powershell
-   C:\Packages\yeti-time-stamping\Install-YetiTsa.ps1 -WhatIf -NonInteractive
-   C:\Packages\yeti-time-stamping\Install-YetiTsa.ps1 -NonInteractive
-   ```
-
-4. Verify real client requests and review logs. Archive/remove backups manually only after acceptance.
-
-When both services exist, the installer automatically discovers their common installation path, including custom paths.
-An explicit `-InstallDirectory` must match.
-Partial installations or unsupported accounts/states/paths fail without changes.
-Configuration-changing parameters such as `-PolicyOid`, `-Port` and `-DataDirectory` are rejected during updates; no new policy OID is required.
-
-Both `appsettings.json` files remain **byte-for-byte unchanged**, as do data location, service registrations/accounts and private-key ACLs.
-The installer stages new programs before stopping server then monitor, backs up old directories as `Backup-<UTC-time>-<ID>`, and fully replaces both program directories.
-It starts monitor then server and requires a **new** valid attestation and a local listener/TSA-access check.
-Previously stopped services are temporarily started for verification and stopped again afterward; expect downtime.
-The local HTTPS check pins the selected certificate; it does not replace a client's DNS/trust-chain validation.
-
-On failure, the installer restores previous programs/service states and reports rollback failures.
-Backups and possibly failed programs remain for diagnosis/manual recovery.
-There is no automatic backup cleanup or uninstaller.
-
-## 13. Troubleshooting
+## 11. Troubleshooting
 
 | Symptom | Likely cause | Action |
 |---|---|---|
@@ -522,6 +547,7 @@ There is no automatic backup cleanup or uninstaller.
 | `timeNotAvailable` | Missing, stale, future or out-of-bounds attestation | Check monitor events, source reachability/quorum, shared path, ACLs and host synchronization |
 | Monitor stops processing | Cannot invalidate attestation or acquire writer ownership | Correct directory permissions; stop competing writers; do not remove an active lock |
 | HTTPS startup fails | Missing/unsuitable TLS certificate or inaccessible private key | Check `LocalMachine\My`, EKU, validity, explicit thumbprint and server SID key rights |
+| TCP connection to the TSA port fails | Missing listener, local/domain firewall policy or upstream filtering | Check `Get-NetTCPConnection -State Listen -LocalPort 443` locally (adapt port); inspect `Get-NetFirewallRule -Name Yeti.TimeStamping.Server.Inbound` and network policy; older installations need the updated installer |
 | Signing fails | Invalid TSA EKU/key/policy, expiry or missing key access | Check dedicated certificate rules, OID and server events; restart after rotation |
 | HTTP 403 / 429 / 503 | IP ban / cooldown or global limit / client-state capacity | Review direct peer IP, canonical CIDRs, `Retry-After` and edge rate limits |
 | Settings appear ignored | Wrong JSON file or unsupported override | Edit the deployed process's `appsettings.json`, then restart |
@@ -532,21 +558,19 @@ There is no automatic backup cleanup or uninstaller.
 Read **Windows Event Viewer > Windows Logs > Application**, using the two service names as sources.
 Console runs print measurement results/errors; development instructions are in [Run locally](developer.md#run-locally).
 
-## 14. Security and limitations
+## 12. Security and limitations
 
-- Enforce HTTPS for external clients. HTTP is explicit and should only be used behind a trusted TLS ingress or for protected local testing; there is no automatic redirect that might lose binary POSTs.
-- Configure trusted-proxy handling separately; arbitrary forwarded headers are not trusted. Do not publicly expose a backend HTTP port.
-- Restrict `AllowedHosts`, listener bindings, configuration writes and private-key access. Avoid broad LocalService grants.
-- Plan renewal, compromise response, backup/recovery, clock/source outages and alerting. Provider-side key protection and revocation remain operational duties.
-- Add edge/global rate limits and DDoS protection; in-memory controls are local to one instance.
-- The application does not store/log documents, request bodies, hashes, nonces or tokens. Minimize infrastructure/IP log retention separately; anonymous access does not mean unobservability.
-- Run the monitor on the affected host. Another VM's attestation or an uncontrolled sidecar cannot prove that host's time. A container may only read its own host's attestation read-only; managed hosting without host-clock access is not covered.
-- Define TSA policy, privacy, retention, certificate status and trust chains. This code replaces neither a conformity assessment nor an HSM audit or qualified timestamp service.
-- Builds/CI do not create production TSA certificates or credentials.
+- **HTTPS:** HTTPS protects timestamp requests in transit. Explicit HTTP is intended only for protected local tests or a backend behind a trusted TLS ingress. There is no automatic HTTP-to-HTTPS redirect.
+- **Host and network restrictions:** `AllowedHosts` restricts accepted HTTP hostnames, not client IP addresses. The permissive `*` host/listener defaults are not network access controls; restricted host lists, listener bindings, firewall rules and IP bans define deployment exposure. A backend HTTP port is not intended for public exposure.
+- **Reverse proxies:** Arbitrary forwarded headers are not trusted. Trusted-proxy handling requires separate configuration; the application uses the direct peer IP for client identification.
+- **Access permissions:** The security model relies on restricted configuration writes and private-key access. Service-specific SIDs separate monitor write access from server read/signing access; broad LocalService permissions weaken this boundary.
+- **Certificate and key lifecycle:** Certificate renewal, revocation, compromise response, backup/recovery and provider-side key protection remain deployment responsibilities. Builds and CI do not create production TSA certificates or credentials.
+- **Availability:** In-memory rate limits apply to one instance and do not replace edge/global rate limits or DDoS protection. Clock/source outages can prevent timestamp issuance; operational monitoring and alerting remain external concerns.
+- **Data protection:** Timestamp handlers do not store or log documents, request bodies, hashes, nonces or tokens. Framework diagnostic logs can contain URLs, IP addresses and other connection metadata; log access and retention are therefore restricted operational concerns. Infrastructure/network components may retain additional metadata; anonymous access does not imply unobservability.
+- **Host-clock boundary:** The monitor measures the clock of the host on which it runs. Another VM's attestation or an uncontrolled sidecar cannot prove that host's time. A container is limited to read-only access to its own host's attestation; managed hosting without host-clock access is not covered.
+- **Trust and compliance:** TSA policy, privacy, retention, certificate status and trust chains depend on the deployment. This implementation is not a qualified timestamp service and replaces neither a conformity assessment nor an HSM audit.
 
-[TODO: Define a private vulnerability-reporting channel and add SECURITY.md before inviting security reports.]
-
-## 15. Contributing and support
+## 13. Contributing and support
 
 For development, source builds, tests and packaging, start with the [developer guide](developer.md#build-and-test) and its [contribution checklist](developer.md#contribution-checklist).
 The [code reference](code-map.md) maps components and tests instead of duplicating them here.
@@ -555,12 +579,16 @@ Never include keys, request payloads or sensitive operational details in reports
 
 [TODO: Confirm the support channel and pull-request policy with the repository maintainers.]
 
-## 16. Further documentation
+## 14. Further documentation
 
+- [TSA certificates](README-TSA-CERTIFICATES.md) - Standalone and enterprise CA issuance, machine-key storage, verification and service permissions.
 - [developer.md](developer.md) - Developer guide: architecture, data flows, interfaces, security, operations and tests.
+- [Public status page](developer.md#public-status-page) - Displayed certificate facts and language selection.
+- [Update](developer.md#update) - Update procedure, preserved configuration and rollback.
 - [Code reference](code-map.md) - Purpose and relationships of source, script, infrastructure and test files.
 - [changelog.md](changelog.md) - Notable changes, version history and migration notes.
 
-## 17. License
+## 15. License
 
-[TODO: Choose an SPDX license identifier and copyright owner, and add LICENSE. No license file is currently present.]
+This project's source code, documentation and project-owned assets are licensed under the [Apache License 2.0](LICENSE) (`Apache-2.0`).
+Third-party components remain subject to their respective licenses.

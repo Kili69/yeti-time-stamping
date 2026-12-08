@@ -2,6 +2,15 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $installer = Join-Path $root 'tools\Install-YetiTsa.ps1'
 . $installer
+$actualTsaTrustCheck = ${function:Get-YetiTsaTrustError}
+$script:tsaTrustFailures = @{}
+
+function Get-YetiTsaTrustError {
+    param($Certificate, [DateTime]$Now = [DateTime]::UtcNow)
+    if ($script:tsaTrustFailures.ContainsKey($Certificate.Thumbprint)) {
+        return $script:tsaTrustFailures[$Certificate.Thumbprint]
+    }
+}
 
 function Get-CimInstance {
     param([string]$ClassName, [string]$Filter)
@@ -17,6 +26,17 @@ function Assert-Fails {
     $failure = $null
     try { & $Action | Out-Null } catch { $failure = $_ }
     Assert-Test ($null -ne $failure -and $failure.ToString() -like $MessagePattern) "Expected failure: $MessagePattern; actual: $failure"
+}
+
+foreach ($parameterName in @('TsaCertificateThumbprint', 'CertificateThumbprint', 'Thumbprint')) {
+    $boundThumbprint = & {
+        param($InstallerPath, $ParameterName)
+        $arguments = @{ $ParameterName = '0123456789ABCDEF0123456789ABCDEF01234567' }
+        . $InstallerPath @arguments
+        return $TsaCertificateThumbprint
+    } $installer $parameterName
+    Assert-Test ($boundThumbprint -eq '0123456789ABCDEF0123456789ABCDEF01234567') `
+        "Installer parameter -$parameterName did not bind to the TSA certificate selection."
 }
 
 function New-TestCertificate {
@@ -66,20 +86,99 @@ try {
     Assert-Test (-not (Test-YetiCertificate $long TLS)) 'Accepted TSA certificate for TLS.'
     Assert-Fails { Get-YetiPrivateKeyPath $long } '*key*'
 
+    if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
+        $parameters = [Security.Cryptography.CspParameters]::new(12, 'Microsoft RSA SChannel Cryptographic Provider',
+            ('YetiInstaller.Csp.Tests.' + [Guid]::NewGuid().ToString('N')))
+        $parameters.Flags = [Security.Cryptography.CspProviderFlags]::NoPrompt
+        $legacyRsa = [Security.Cryptography.RSACryptoServiceProvider]::new(2048, $parameters)
+        $issuer = [Security.Cryptography.RSACryptoServiceProvider]::new(2048)
+        $issuer.PersistKeyInCsp = $false
+        $publicCertificate = $null
+        $legacyCertificate = $null
+        $adapted = $null
+        try {
+            $request = [Security.Cryptography.X509Certificates.CertificateRequest]::new('CN=Yeti CSP Test', $legacyRsa,
+                [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.RSASignaturePadding]::Pkcs1)
+            $generator = [Security.Cryptography.X509Certificates.X509SignatureGenerator]::CreateForRSA(
+                $issuer, [Security.Cryptography.RSASignaturePadding]::Pkcs1)
+            $publicCertificate = $request.Create($request.SubjectName, $generator, [DateTimeOffset]::UtcNow.AddMinutes(-1),
+                [DateTimeOffset]::UtcNow.AddDays(1), [Guid]::NewGuid().ToByteArray())
+            $legacyCertificate = [Security.Cryptography.X509Certificates.RSACertificateExtensions]::CopyWithPrivateKey($publicCertificate, $legacyRsa)
+            $adapted = [Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($legacyCertificate)
+            Assert-Test ($adapted -is [Security.Cryptography.RSACng]) 'Legacy CSP fixture did not reproduce the CNG adapter.'
+            $info = Get-YetiLegacyRsaKeyInfo $adapted.Key
+            Assert-Test ($info.UniqueKeyContainerName -eq $legacyRsa.CspKeyContainerInfo.UniqueKeyContainerName -and
+                -not $info.MachineKeyStore -and -not $info.HardwareDevice) 'CNG adapter resolved the wrong legacy CSP container or context.'
+            $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+            try { $userSid = $identity.User.Value }
+            finally { $identity.Dispose() }
+            $keyFile = Join-Path $env:APPDATA ("Microsoft\Crypto\RSA\$userSid\" + $info.UniqueKeyContainerName)
+            Assert-Test (Test-Path -LiteralPath $keyFile -PathType Leaf) 'Resolved CSP container does not identify its existing key file.'
+            Assert-Fails { Get-YetiPrivateKeyPath $legacyCertificate } "*$($legacyCertificate.Thumbprint)*user key*Microsoft RSA SChannel Cryptographic Provider*"
+        }
+        finally {
+            if ($null -ne $adapted) { $adapted.Dispose() }
+            if ($null -ne $legacyCertificate) { $legacyCertificate.Dispose() }
+            if ($null -ne $publicCertificate) { $publicCertificate.Dispose() }
+            $issuer.Dispose()
+            $legacyRsa.PersistKeyInCsp = $false
+            $legacyRsa.Dispose()
+        }
+    }
+
+    $untrustedReason = 'UntrustedRoot'
+    if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
+        $untrustedReason = & $actualTsaTrustCheck -Certificate $long
+        Assert-Test ($untrustedReason -like '*UntrustedRoot*') 'Machine chain validation accepted an untrusted self-signed TSA certificate.'
+    }
+    $script:tsaTrustFailures[$long.Thumbprint] = $untrustedReason
+    Assert-Test (Test-YetiCertificate $long TSA) 'Trust regression fixture does not meet the TSA metadata requirements.'
+    $skipped = @()
+    $trustedSelection = Select-YetiCertificate @($short, $long) TSA -NonInteractive `
+        -WarningVariable skipped -WarningAction SilentlyContinue
+    Assert-Test ($trustedSelection.Thumbprint -eq $short.Thumbprint) 'Selected an untrusted TSA certificate with a later expiry instead of the trusted candidate.'
+    Assert-Test (@($skipped).Count -eq 1 -and $skipped[0].ToString().Contains($long.Thumbprint) -and
+        $skipped[0].ToString().Contains('UntrustedRoot')) 'Excluded TSA candidate has no explicit trust diagnostic.'
+    Assert-Fails {
+        Select-YetiCertificate @($short, $long) TSA $long.Thumbprint -NonInteractive
+    } '*specified TSA certificate is not trusted by LocalMachine*UntrustedRoot*'
+    Assert-Fails {
+        Select-YetiCertificate @($long) TSA -NonInteractive -WarningAction SilentlyContinue
+    } '*No trusted TSA signing certificate*'
+    $script:tsaTrustFailures.Remove($long.Thumbprint)
+    $script:tsaTrustFailures[$tls.Thumbprint] = 'UntrustedRoot'
+
     $selection = @($short, $long, $expired, $future, $tls, $mixed, $noncritical, $ca, $weak)
-    function Read-Host { return 'j' }
+    function Read-Host { return 'yes' }
     Assert-Test ((Select-YetiCertificate $selection TSA).Thumbprint -eq $long.Thumbprint) 'Did not choose the latest NotAfter.'
     function Read-Host { throw 'Unexpected interactive prompt.' }
     Assert-Test ((Select-YetiCertificate @($tls, $tlsLong) TLS -NonInteractive).Thumbprint -eq $tlsLong.Thumbprint) 'TLS automatic selection did not use latest NotAfter.'
     Assert-Test ((Select-YetiCertificate @($tls, $tlsLong) TLS $tls.Thumbprint -NonInteractive).Thumbprint -eq $tls.Thumbprint) 'Ignored explicit TLS thumbprint.'
     function Read-Host {
         param([string]$Prompt)
-        if ($Prompt -eq 'Nummer des TLS-Zertifikats') { return '2' }
-        return 'j'
+        if ($Prompt -eq 'TLS certificate number') { return '2' }
+        return 'y'
     }
     Assert-Test ((Select-YetiCertificate @($tls, $tlsLong) TLS).Thumbprint -eq $tls.Thumbprint) 'Ignored interactive TLS selection.'
-    function Read-Host { return '0' }
-    Assert-Fails { Select-YetiCertificate @($tls, $tlsLong) TLS } '*Invalid TLS certificate selection*'
+    $script:certificateAnswers = [Collections.Generic.Queue[string]]::new()
+    foreach ($answer in @('!', '', '0', '-1', '3', '2147483648', ' 2 ', '?', '', ' YES ')) {
+        $script:certificateAnswers.Enqueue($answer)
+    }
+    function Read-Host {
+        if ($script:certificateAnswers.Count -eq 0) { throw 'Unexpected additional certificate prompt.' }
+        return $script:certificateAnswers.Dequeue()
+    }
+    $inputWarnings = @()
+    $retriedSelection = Select-YetiCertificate @($tls, $tlsLong) TLS `
+        -WarningVariable inputWarnings -WarningAction SilentlyContinue
+    Assert-Test ($retriedSelection.Thumbprint -eq $tls.Thumbprint -and $script:certificateAnswers.Count -eq 0) `
+        'Invalid input did not retry through selection and confirmation, or silently selected the default certificate.'
+    Assert-Test (@($inputWarnings).Count -eq 8) 'Invalid certificate answers did not produce visible diagnostics.'
+    foreach ($answer in @('!', ' Q ')) { $script:certificateAnswers.Enqueue($answer) }
+    Assert-Fails {
+        Select-YetiCertificate @($tls, $tlsLong) TLS -WarningAction SilentlyContinue
+    } '*Installation cancelled*'
+    Assert-Test ($script:certificateAnswers.Count -eq 0) 'Explicit cancellation was not read after invalid certificate input.'
     function Read-Host { throw 'Unexpected interactive prompt.' }
     Assert-Test ((Select-YetiCertificate $selection TSA $short.Thumbprint.ToLowerInvariant() -NonInteractive).Thumbprint -eq $short.Thumbprint) 'Ignored explicit TSA thumbprint.'
     Assert-Test ((Select-YetiCertificate $selection TSA -NonInteractive).Thumbprint -eq $long.Thumbprint) 'TSA automatic selection without thumbprint did not use latest NotAfter.'
@@ -88,7 +187,7 @@ try {
     Assert-Fails { Select-YetiCertificate $selection TSA $tls.Thumbprint -NonInteractive } '*missing or unsuitable*'
     Assert-Fails { Select-YetiCertificate $selection TSA 'invalid' -NonInteractive } '*Invalid TSA thumbprint*'
     Assert-Fails { Select-YetiCertificate @($long, $long) TSA $long.Thumbprint -NonInteractive } '*missing or unsuitable*'
-    function Read-Host { return 'n' }
+    function Read-Host { return ' no ' }
     Assert-Fails { Select-YetiCertificate $selection TSA } '*Installation cancelled*'
     function Read-Host { throw 'Unexpected interactive prompt.' }
 
@@ -118,7 +217,7 @@ try {
     $interval = $server.Timestamping.ClientRequestIntervalSeconds
     $monitorRoundTrip = $monitor.ClockMonitor.MaximumRoundTripMilliseconds
     $settings = @{
-        CertificateThumbprint = $long.Thumbprint; TlsCertificateThumbprint = $tls.Thumbprint
+        TsaCertificateThumbprint = $long.Thumbprint; TlsCertificateThumbprint = $tls.Thumbprint
         DataDirectory = $temporary; NtpServer = 'time.example.test'; NtpPort = 124; Port = 8443; AllowedHosts = 'tsa.example.test'
     }
     $configuration = New-YetiConfigurations $server $monitor $settings
@@ -126,6 +225,9 @@ try {
     Assert-Test ($configuration.Server.Timestamping.CertificateThumbprint -eq $long.Thumbprint) 'Incorrect TSA certificate.'
     Assert-Test ($configuration.Server.WebServer.CertificateThumbprint -eq $tls.Thumbprint) 'Incorrect TLS certificate.'
     Assert-Test ($configuration.Server.WebServer.Protocol -eq 'https' -and $configuration.Server.WebServer.Port -eq 8443) 'Incorrect HTTPS endpoint.'
+    Assert-Test ($configuration.Server.WebServer.ListenAddress -eq '*') 'Installer did not select all available IPv4/IPv6 addresses.'
+    Assert-Test ($configuration.Server.Logging.File.Path -eq (Join-Path $temporary 'Logs\Server\server.log') -and
+        $configuration.Monitor.Logging.File.Path -eq (Join-Path $temporary 'Logs\ClockMonitor\clock-monitor.log')) 'Default logs do not follow the installation data directory.'
     Assert-Test ($null -eq $configuration.Server.Kestrel) 'Retained legacy endpoints.'
     Assert-Test ($configuration.Server.AllowedHosts -eq 'tsa.example.test') 'Incorrect AllowedHosts.'
     Assert-Test ($configuration.Server.Timestamping.PolicyOid -eq $policy) 'Changed the existing policy.'
@@ -210,6 +312,35 @@ try {
     if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
         Assert-Fails { Get-YetiDestination 'C:\' } '*new absolute local directory*'
         Assert-Fails { Get-YetiDestination $temporary } '*new absolute local directory*'
+        $logInstall = Join-Path $temporary 'Programs'
+        $logPackage = Join-Path $temporary 'Package'
+        $logDirectories = Get-YetiLogDirectories -Server $server -Monitor $monitor -InstallDirectory $logInstall `
+            -DataDirectory $temporary -PackageDirectory $logPackage
+        Assert-Test ($logDirectories.Server -eq (Join-Path $temporary 'Logs\Server') -and
+            -not (Test-Path -LiteralPath $logDirectories.Server)) 'Log preflight changed the filesystem or resolved an incorrect path.'
+        $oldServerLog = $server.Logging.File.Path
+        $oldMonitorLog = $monitor.Logging.File.Path
+        foreach ($invalidLog in @('relative.log', '\\server\share\service.log', (Join-Path $temporary 'service.log'),
+            (Join-Path $logInstall 'Logs\service.log'), (Join-Path $logPackage 'Logs\service.log'),
+            $oldMonitorLog, (Join-Path (Split-Path $oldMonitorLog -Parent) 'Nested\service.log'))) {
+            $server.Logging.File.Path = $invalidLog
+            Assert-Fails {
+                Get-YetiLogDirectories -Server $server -Monitor $monitor -InstallDirectory $logInstall `
+                    -DataDirectory $temporary -PackageDirectory $logPackage
+            } '*log*'
+        }
+        $server.Logging.File.Path = Join-Path $temporary 'Custom\Server\custom.log'
+        $settings.DataDirectory = $temporary
+        $server.Timestamping.ClockAttestationMaxAgeSeconds = 60
+        New-YetiConfigurations $server $monitor $settings | Out-Null
+        Assert-Test ($server.Logging.File.Path -eq (Join-Path $temporary 'Custom\Server\custom.log')) 'Installer replaced a custom log path.'
+        $server.Logging.File.Path = $oldServerLog
+        $legacyServer = [pscustomobject]@{}
+        $legacyMonitor = [pscustomobject]@{}
+        $legacyDirectories = Get-YetiLogDirectories -Server $legacyServer -Monitor $legacyMonitor -InstallDirectory $logInstall `
+            -DataDirectory $temporary -PackageDirectory $logPackage
+        Assert-Test ($legacyDirectories.Server -eq (Join-Path $env:ProgramData 'yeti-time-stamping\Logs\Server') -and
+            $null -eq $legacyServer.Logging -and $null -eq $legacyMonitor.Logging) 'Legacy log defaults changed installed configuration.'
         $acl = Get-Acl -LiteralPath $temporary
         $serverSid = 'S-1-5-80-1-2-3-4-5'
         $monitorSid = 'S-1-5-80-5-4-3-2-1'
@@ -231,6 +362,27 @@ try {
             & "$env:SystemRoot\System32\icacls.exe" $temporary /reset | Out-Host
             if ($LASTEXITCODE -ne 0) { throw 'Cannot restore the temporary directory ACL.' }
         }
+
+        $script:testSetYetiDirectoryAcl = ${function:Set-YetiDirectoryAcl}
+        function Set-YetiDirectoryAcl {
+            param([string]$Path, [hashtable]$ServiceRules = @{})
+            $ServiceRules[[Security.Principal.WindowsIdentity]::GetCurrent().User.Value] = [Security.AccessControl.FileSystemRights]::FullControl
+            & $script:testSetYetiDirectoryAcl -Path $Path -ServiceRules $ServiceRules
+        }
+        $dataAcl = (Get-Acl -LiteralPath $temporary).Sddl
+        Initialize-YetiLogDirectories -Directories $logDirectories -ServerSid $serverSid -MonitorSid $monitorSid
+        foreach ($component in @('Server', 'ClockMonitor')) {
+            $logAcl = Get-Acl -LiteralPath $logDirectories[$component]
+            $logRules = @($logAcl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]))
+            $ownerSid = if ($component -eq 'Server') { $serverSid } else { $monitorSid }
+            $otherSid = if ($component -eq 'Server') { $monitorSid } else { $serverSid }
+            $writer = @($logRules | Where-Object { $_.IdentityReference.Value -eq $ownerSid })
+            Assert-Test ($logAcl.AreAccessRulesProtected -and $logRules.Count -eq 4 -and $writer.Count -eq 1 -and
+                ($writer[0].FileSystemRights -band [Security.AccessControl.FileSystemRights]::Modify) -eq
+                    [Security.AccessControl.FileSystemRights]::Modify) 'Service cannot maintain its own protected logs.'
+            Assert-Test (@($logRules | Where-Object { $_.IdentityReference.Value -in @($otherSid, 'S-1-5-19') }).Count -eq 0) 'Log ACL granted another service access.'
+        }
+        Assert-Test ((Get-Acl -LiteralPath $temporary).Sddl -eq $dataAcl) 'Log provisioning changed attestation directory ACLs.'
 
         $workspace = Join-Path $temporary 'Update'
         $installedDirectory = Join-Path $workspace 'Installed'
@@ -293,17 +445,106 @@ try {
         $services[0].PathName = $originalCommand + ' --extra'
         Assert-Fails { Get-YetiExistingInstallation -Services $services } '*Unsupported service command*'
         $services[0].PathName = $originalCommand
-        Assert-Fails { Invoke-YetiTsaUpdate -Settings @{ ExplicitParameters = @('Port') } -Installation $installation } '*preserve existing configuration*'
+        foreach ($parameterName in @('Port', 'TsaCertificateThumbprint')) {
+            Assert-Fails {
+                Invoke-YetiTsaUpdate -Settings @{ ExplicitParameters = @($parameterName) } -Installation $installation
+            } '*preserve existing configuration*'
+        }
+
+        $script:firewall = $null
+        $script:failFirewallWrite = $false
+        $script:scCalls = [Collections.Generic.List[object]]::new()
+        $script:descriptions = @{
+            'Yeti.TimeStamping.Server' = 'Original server description'
+            'Yeti.TimeStamping.ClockMonitor' = 'Original monitor description'
+        }
+        function Get-CimInstance {
+            param([string]$ClassName, [string]$Filter)
+            $name = $Filter.Substring(6).TrimEnd("'")
+            return [pscustomobject]@{ Name = $name; Description = $script:descriptions[$name] }
+        }
+        function Invoke-YetiSc {
+            param([string[]]$Arguments)
+            $script:scCalls.Add($Arguments)
+            if ($Arguments[0] -eq 'description') { $script:descriptions[$Arguments[1]] = $Arguments[2] }
+        }
+        function Get-NetFirewallRule {
+            [CmdletBinding()]
+            param([string]$PolicyStore)
+            Assert-Test ($PolicyStore -eq 'PersistentStore') 'Firewall query did not use the local persistent store.'
+            if ($null -ne $script:firewall) { return $script:firewall }
+        }
+        function Get-NetFirewallPortFilter {
+            [CmdletBinding()]
+            param($AssociatedNetFirewallRule)
+            return $AssociatedNetFirewallRule
+        }
+        function Get-NetFirewallApplicationFilter {
+            [CmdletBinding()]
+            param($AssociatedNetFirewallRule)
+            return $AssociatedNetFirewallRule
+        }
+        function Get-NetFirewallServiceFilter {
+            [CmdletBinding()]
+            param($AssociatedNetFirewallRule)
+            return $AssociatedNetFirewallRule
+        }
+        function New-NetFirewallRule {
+            [CmdletBinding()]
+            param($Name, $DisplayName, $Group, $PolicyStore, $Direction, $Action, $Enabled, $Profile,
+                $Protocol, $LocalPort, $Program, $Service)
+            Assert-Test ($null -eq $script:firewall) 'Created a duplicate firewall rule.'
+            $script:firewall = [pscustomobject]@{
+                Name = $Name; Group = $Group; Direction = $Direction; Action = $Action; Enabled = $Enabled
+                Profile = $Profile; Protocol = $Protocol; LocalPort = $LocalPort; Program = $Program; Service = $Service
+            }
+            if ($script:failFirewallWrite) {
+                $script:failFirewallWrite = $false
+                throw 'Simulated firewall write failure.'
+            }
+        }
+        function Set-NetFirewallRule {
+            [CmdletBinding()]
+            param($InputObject, $Direction, $Action, $Enabled, $Profile, $Protocol, $LocalPort, $Program, $Service)
+            foreach ($name in @('Direction', 'Action', 'Enabled', 'Profile', 'Protocol', 'LocalPort', 'Program', 'Service')) {
+                $InputObject.$name = $PSBoundParameters[$name]
+            }
+            if ($script:failFirewallWrite) {
+                $script:failFirewallWrite = $false
+                throw 'Simulated firewall write failure.'
+            }
+        }
+        function Remove-NetFirewallRule {
+            [CmdletBinding()]
+            param($InputObject)
+            Assert-Test ($InputObject.Name -eq 'Yeti.TimeStamping.Server.Inbound') 'Removed an unrelated firewall rule.'
+            $script:firewall = $null
+        }
+        $script:failFirewallWrite = $true
+        Assert-Fails { Set-YetiServiceIntegration -Directory $installedDirectory -Port 443 } '*Simulated firewall write failure*'
+        Assert-Test ($null -eq $script:firewall -and
+            $script:descriptions['Yeti.TimeStamping.Server'] -eq 'Original server description' -and
+            $script:descriptions['Yeti.TimeStamping.ClockMonitor'] -eq 'Original monitor description') 'Failed creation did not roll back firewall and service descriptions.'
+        Set-YetiServiceIntegration -Directory $installedDirectory -Port 443
+        Assert-Test ($script:firewall.Direction -eq 'Inbound' -and $script:firewall.Action -eq 'Allow' -and
+            $script:firewall.Enabled -eq 'True' -and $script:firewall.Profile -eq 'Any' -and
+            $script:firewall.Protocol -eq 'TCP' -and $script:firewall.LocalPort -eq 443 -and
+            $script:firewall.Program -eq (Join-Path $installedDirectory 'Server\Yeti.TimeStamping.Server.exe') -and
+            $script:firewall.Service -eq 'Yeti.TimeStamping.Server') 'Inbound rule is not limited to the configured TSA executable, service and TCP port.'
+        Assert-Test ($script:descriptions['Yeti.TimeStamping.Server'] -like '*RFC 3161*' -and
+            $script:descriptions['Yeti.TimeStamping.ClockMonitor'] -like '*NTP/NTS*') 'Both service descriptions were not configured.'
+        Set-YetiServiceIntegration -Directory $installedDirectory -Port 8080
+        Assert-Test ($script:firewall.LocalPort -eq 8080) 'Existing rule was not updated for a custom HTTP port.'
+        $script:failFirewallWrite = $true
+        Assert-Fails { Set-YetiServiceIntegration -Directory $installedDirectory -Port 8443 } '*Simulated firewall write failure*'
+        Assert-Test ($script:firewall.LocalPort -eq 8080) 'Failed reconciliation did not restore the previous firewall port.'
+        $script:firewall.Group = 'Unrelated owner'
+        Assert-Fails { Set-YetiServiceIntegration -Directory $installedDirectory -Port 443 } '*not uniquely owned*'
+        $script:firewall.Group = 'yeti-time-stamping'
 
         $script:updateCalls = [Collections.Generic.List[string]]::new()
         $script:failNextStart = $false
         $startYetiServices = ${function:Start-YetiServices}
-        $script:testSetYetiDirectoryAcl = ${function:Set-YetiDirectoryAcl}
-        function Set-YetiDirectoryAcl {
-            param([string]$Path, [hashtable]$ServiceRules = @{})
-            $ServiceRules[[Security.Principal.WindowsIdentity]::GetCurrent().User.Value] = [Security.AccessControl.FileSystemRights]::FullControl
-            & $script:testSetYetiDirectoryAcl -Path $Path -ServiceRules $ServiceRules
-        }
         Set-YetiDirectoryAcl $installedDirectory @{
             $serverSid = [Security.AccessControl.FileSystemRights]::ReadAndExecute
             $monitorSid = [Security.AccessControl.FileSystemRights]::ReadAndExecute
@@ -321,11 +562,22 @@ try {
                 throw 'Simulated startup verification failure.'
             }
         }
-        Invoke-YetiProgramUpdate -Package $packageDirectory -Installation $installation -Server $null -WhatIf
+        function Initialize-YetiLogDirectories {
+            param([hashtable]$Directories)
+            Assert-Test ($Directories.Server -eq (Join-Path $temporary 'Logs\Server')) 'Update did not pass installed log directories.'
+            $script:updateCalls.Add('Logs')
+        }
+        $updateServer = [pscustomobject]@{ WebServer = [pscustomobject]@{ Port = 443 } }
+        $integrationCount = $script:scCalls.Count
+        Invoke-YetiProgramUpdate -Package $packageDirectory -Installation $installation -Server $updateServer -LogDirectories $logDirectories -WhatIf
         Assert-Test ($script:updateCalls.Count -eq 0 -and
-            @(Get-ChildItem -LiteralPath $installedDirectory -Directory -Filter 'Backup-*').Count -eq 0) 'WhatIf changed files or services.'
+            $script:scCalls.Count -eq $integrationCount -and $script:firewall.LocalPort -eq 8080 -and
+            @(Get-ChildItem -LiteralPath $installedDirectory -Directory -Filter 'Backup-*').Count -eq 0) 'WhatIf changed files, services or firewall.'
 
-        Invoke-YetiProgramUpdate -Package $packageDirectory -Installation $installation -Server $null
+        Invoke-YetiProgramUpdate -Package $packageDirectory -Installation $installation -Server $updateServer -LogDirectories $logDirectories
+        Assert-Test ($script:updateCalls[0].StartsWith('Stop:') -and $script:updateCalls[1] -eq 'Logs' -and
+            $script:updateCalls[2].StartsWith('Start:')) 'Update did not provision logs between stopping and starting services.'
+        Assert-Test ($script:firewall.LocalPort -eq 443 -and $script:scCalls.Count -eq $integrationCount + 2) 'Update did not reconcile firewall and both descriptions.'
         $backup = @(Get-ChildItem -LiteralPath $installedDirectory -Directory -Filter 'Backup-*')[0].FullName
         foreach ($component in @('Server', 'ClockMonitor')) {
             $path = Join-Path $installedDirectory $component
@@ -339,7 +591,7 @@ try {
 
         $services[0].State = 'Stopped'
         $script:updateCalls.Clear()
-        Invoke-YetiProgramUpdate -Package $packageDirectory -Installation $installation -Server $null
+        Invoke-YetiProgramUpdate -Package $packageDirectory -Installation $installation -Server $updateServer
         Assert-Test ($script:updateCalls[$script:updateCalls.Count - 1] -eq 'Stop:Yeti.TimeStamping.Server') 'Update did not restore the stopped server state.'
         foreach ($component in @('Server', 'ClockMonitor')) {
             [IO.File]::WriteAllText((Join-Path $installedDirectory "$component\Yeti.TimeStamping.$component.exe"), 'rollback-program')
@@ -347,7 +599,7 @@ try {
         $script:failNextStart = $true
         $script:updateCalls.Clear()
         Assert-Fails {
-            Invoke-YetiProgramUpdate -Package $packageDirectory -Installation $installation -Server $null -WarningAction SilentlyContinue
+            Invoke-YetiProgramUpdate -Package $packageDirectory -Installation $installation -Server $updateServer -WarningAction SilentlyContinue
         } '*Simulated startup verification failure*'
         foreach ($component in @('Server', 'ClockMonitor')) {
             Assert-Test ([IO.File]::ReadAllText((Join-Path $installedDirectory "$component\Yeti.TimeStamping.$component.exe")) -eq 'rollback-program') 'Rollback did not restore programs.'
@@ -368,11 +620,22 @@ try {
             & $script:realMoveItem @PSBoundParameters
         }
         Assert-Fails {
-            Invoke-YetiProgramUpdate -Package $packageDirectory -Installation $installation -Server $null -WarningAction SilentlyContinue
+            Invoke-YetiProgramUpdate -Package $packageDirectory -Installation $installation -Server $updateServer -WarningAction SilentlyContinue
         } '*Simulated partial replacement failure*'
         foreach ($component in @('Server', 'ClockMonitor')) {
             Assert-Test ([IO.File]::ReadAllText((Join-Path $installedDirectory "$component\Yeti.TimeStamping.$component.exe")) -eq 'rollback-program') 'Partial replacement rollback did not restore both programs.'
         }
+        $script:failFirewallWrite = $true
+        $script:updateCalls.Clear()
+        Assert-Fails {
+            Invoke-YetiProgramUpdate -Package $packageDirectory -Installation $installation -Server $updateServer -WarningAction SilentlyContinue
+        } '*Simulated firewall write failure*'
+        foreach ($component in @('Server', 'ClockMonitor')) {
+            Assert-Test ([IO.File]::ReadAllText((Join-Path $installedDirectory "$component\Yeti.TimeStamping.$component.exe")) -eq 'rollback-program' -and
+                (Get-FileHash -LiteralPath (Join-Path $installedDirectory "$component\appsettings.json")).Hash -eq $configurationHashes[$component]) 'Firewall failure did not restore programs and configuration.'
+        }
+        Assert-Test ($script:firewall.LocalPort -eq 443 -and
+            $script:updateCalls[$script:updateCalls.Count - 1] -eq 'Start:Yeti.TimeStamping.ClockMonitor') 'Firewall failure did not restore the rule and original service states.'
 
         $script:freshAttestationPath = Join-Path $workspace 'fresh-attestation.json'
         $notBefore = [DateTimeOffset]::UtcNow
@@ -417,6 +680,87 @@ try {
             WebServer = [pscustomobject]@{ ListenAddress = '::'; Port = 8443; Protocol = 'http' }
         })
         Assert-Test (($script:startupOrder -join ',') -eq 'Yeti.TimeStamping.ClockMonitor,Attestation,Yeti.TimeStamping.Server,Web') 'Services were not started and verified in dependency order.'
+
+        $uninstallServer = [pscustomobject]@{
+            Timestamping = [pscustomobject]@{ ClockAttestationPath = $dataFile; CertificateThumbprint = $long.Thumbprint }
+            WebServer = [pscustomobject]@{ Protocol = 'https'; CertificateThumbprint = $tls.Thumbprint }
+            Logging = [pscustomobject]@{ File = [pscustomobject]@{ Path = Join-Path $dataDirectory 'Logs\Server\server.log' } }
+        }
+        $externalLogs = Join-Path $workspace 'ExternalMonitorLogs'
+        [IO.Directory]::CreateDirectory($externalLogs) | Out-Null
+        [IO.File]::WriteAllText((Join-Path $externalLogs 'monitor.save'), 'old-log')
+        $uninstallMonitor = [pscustomobject]@{
+            ClockMonitor = [pscustomobject]@{ AttestationPath = $dataFile }
+            Logging = [pscustomobject]@{ File = [pscustomobject]@{ Path = Join-Path $externalLogs 'monitor.log' } }
+        }
+        [IO.File]::WriteAllText((Join-Path $installedDirectory 'Server\appsettings.json'), ($uninstallServer | ConvertTo-Json -Depth 10))
+        [IO.File]::WriteAllText((Join-Path $installedDirectory 'ClockMonitor\appsettings.json'), ($uninstallMonitor | ConvertTo-Json -Depth 10))
+        $script:testKeyPath = Join-Path $workspace 'retained-private-key'
+        [IO.File]::WriteAllText($script:testKeyPath, 'retained-key')
+        $actualServerSid = Get-YetiServerSid
+        $sidOutput = & "$env:SystemRoot\System32\sc.exe" showsid Yeti.TimeStamping.Server
+        Assert-Test ($LASTEXITCODE -eq 0 -and ($sidOutput -join "`n").Contains($actualServerSid.Value)) 'Uninstall computed an incorrect service SID.'
+        $keyAcl = Get-Acl -LiteralPath $script:testKeyPath
+        $keyAcl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+            $actualServerSid, [Security.AccessControl.FileSystemRights]::Read, [Security.AccessControl.AccessControlType]::Allow))
+        Set-Acl -LiteralPath $script:testKeyPath -AclObject $keyAcl
+        $unrelatedRules = @($keyAcl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) |
+            Where-Object { $_.IdentityReference -ne $actualServerSid } | ForEach-Object ToString)
+        function Get-YetiUninstallKeyPaths {
+            param($Server)
+            Assert-Test ($Server.WebServer.CertificateThumbprint -eq $tls.Thumbprint) 'Uninstall did not use installed certificate configuration.'
+            return $script:testKeyPath
+        }
+        $script:eventSourcesRemoved = $false
+        function Remove-YetiEventSources { $script:eventSourcesRemoved = $true }
+        function Get-CimInstance { param($ClassName, $Filter) }
+        $uninstallSettings = @{ NonInteractive = $true; ExplicitParameters = @('Uninstall', 'NonInteractive') }
+        Assert-Fails { Invoke-YetiTsaUninstall -Settings $uninstallSettings -Installation $null } '*No Yeti installation found*'
+        Assert-Fails {
+            Invoke-YetiTsaUninstall -Settings @{ ExplicitParameters = @('DataDirectory') } -Installation $installation
+        } '*parameter -DataDirectory is not supported*'
+        $singleInstallation = Get-YetiExistingInstallation -Services @($services[0]) -ForUninstall
+        Assert-Test ($singleInstallation.Directory -eq $installedDirectory -and $singleInstallation.Services.Count -eq 1) 'Uninstall cannot discover a partial installation.'
+        $leftovers = Get-YetiExistingInstallation -Services @() -InstallDirectory $installedDirectory -ForUninstall
+        Assert-Test ($leftovers.Directory -eq $installedDirectory -and $leftovers.Services.Count -eq 0) 'Uninstall cannot explicitly discover leftover files.'
+        foreach ($protectedPath in @('C:\', $env:SystemRoot, $env:ProgramFiles, $env:ProgramData, $env:USERPROFILE)) {
+            Assert-Fails { Assert-YetiRemovalDirectory $protectedPath } '*directory*'
+        }
+        $gitMarker = Join-Path $dataDirectory '.git'
+        [IO.File]::WriteAllText($gitMarker, 'repository-marker')
+        Assert-Fails { Invoke-YetiTsaUninstall -Settings $uninstallSettings -Installation $installation } '*Git repository*'
+        Remove-Item -LiteralPath $gitMarker
+        $junction = Join-Path $dataDirectory 'redirected'
+        New-Item -ItemType Junction -Path $junction -Target $packageDirectory | Out-Null
+        try {
+            Assert-Fails { Invoke-YetiTsaUninstall -Settings $uninstallSettings -Installation $installation } '*junction*'
+        }
+        finally { [IO.Directory]::Delete($junction) }
+        $script:updateCalls.Clear()
+        $scCount = $script:scCalls.Count
+        $keySddl = (Get-Acl -LiteralPath $script:testKeyPath).Sddl
+        Invoke-YetiTsaUninstall -Settings $uninstallSettings -Installation $installation -WhatIf
+        Assert-Test ($script:updateCalls.Count -eq 0 -and $script:scCalls.Count -eq $scCount -and
+            -not $script:eventSourcesRemoved -and $null -ne $script:firewall -and
+            (Get-Acl -LiteralPath $script:testKeyPath).Sddl -eq $keySddl -and
+            (Test-Path -LiteralPath $dataFile) -and (Test-Path -LiteralPath $installedDirectory)) 'Uninstall WhatIf changed services, firewall, event sources, ACLs or files.'
+        function Read-Host { return 'NO' }
+        Assert-Fails {
+            Invoke-YetiTsaUninstall -Settings @{ NonInteractive = $false } -Installation $installation
+        } '*Uninstall cancelled*'
+        Assert-Test ($script:updateCalls.Count -eq 0) 'Cancelled uninstall stopped services.'
+        Invoke-YetiTsaUninstall -Settings $uninstallSettings -Installation $installation
+        $deleted = @($script:scCalls | Select-Object -Skip $scCount)
+        Assert-Test ($deleted.Count -eq 2 -and $deleted[0][0] -eq 'delete' -and
+            $deleted[0][1] -eq 'Yeti.TimeStamping.Server' -and $deleted[1][1] -eq 'Yeti.TimeStamping.ClockMonitor' -and
+            $script:updateCalls[0] -eq 'Stop:Yeti.TimeStamping.Server,Yeti.TimeStamping.ClockMonitor') 'Uninstall did not stop/delete services in dependency order.'
+        Assert-Test ($script:eventSourcesRemoved -and $null -eq $script:firewall -and
+            -not (Test-Path -LiteralPath $installedDirectory) -and -not (Test-Path -LiteralPath $dataDirectory) -and
+            -not (Test-Path -LiteralPath $externalLogs) -and (Test-Path -LiteralPath $packageDirectory)) 'Uninstall retained artifacts or removed the source package.'
+        $remainingKeyRules = @((Get-Acl -LiteralPath $script:testKeyPath).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]))
+        Assert-Test (@($remainingKeyRules | Where-Object IdentityReference -eq $actualServerSid).Count -eq 0 -and
+            (($remainingKeyRules | ForEach-Object ToString) -join "`n") -eq ($unrelatedRules -join "`n") -and
+            [IO.File]::ReadAllText($script:testKeyPath) -eq 'retained-key') 'Uninstall deleted a key or changed unrelated key permissions.'
     }
     Write-Host 'Installer behavior tests passed without installing services or modifying certificate stores/private-key ACLs.'
 }
@@ -424,5 +768,7 @@ finally {
     foreach ($certificate in $certificates) { $certificate.Dispose() }
     $workspace = Join-Path $temporary 'Update'
     if (Test-Path -LiteralPath $workspace) { Remove-Item -LiteralPath $workspace -Recurse -Force }
+    $logs = Join-Path $temporary 'Logs'
+    if (Test-Path -LiteralPath $logs) { Remove-Item -LiteralPath $logs -Recurse -Force }
     [IO.Directory]::Delete($temporary, $false)
 }

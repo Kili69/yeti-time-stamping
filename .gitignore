@@ -12,3 +12,4 @@ TestResults/
 clock-attestation.json
 .build-version/
 artifacts/
+release/

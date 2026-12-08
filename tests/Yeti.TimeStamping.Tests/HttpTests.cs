@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Reflection;
 using System.Security.Cryptography;
@@ -8,6 +9,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Yeti.TimeStamping.Server;
 
@@ -15,17 +17,21 @@ namespace Yeti.TimeStamping.Tests;
 
 public sealed class ServerFactory(int permits = 60) : WebApplicationFactory<Program>
 {
+    private readonly ConcurrentBag<string> logDirectories = [];
     public TestSigner Signer { get; } = new();
     public TestClock Clock { get; } = new();
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
+        var logDirectory = Path.Combine(Path.GetTempPath(), $"Yeti.Http.Tests.{Guid.NewGuid():N}");
+        logDirectories.Add(logDirectory);
         builder.UseEnvironment("Testing");
         builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(
             new Dictionary<string, string?>
             {
                 ["Timestamping:PolicyOid"] = TestSettings.Policy,
-                ["Timestamping:RequestsPerMinute"] = permits.ToString()
+                ["Timestamping:RequestsPerMinute"] = permits.ToString(),
+                ["Logging:File:Path"] = Path.Combine(logDirectory, "server.log")
             }));
         builder.ConfigureServices(services =>
         {
@@ -67,7 +73,12 @@ public sealed class ServerFactory(int permits = 60) : WebApplicationFactory<Prog
     {
         base.Dispose(disposing);
         if (disposing)
+        {
             Signer.Dispose();
+            foreach (var directory in logDirectories)
+                if (Directory.Exists(directory))
+                    Directory.Delete(directory, recursive: true);
+        }
     }
 }
 
@@ -78,6 +89,7 @@ public sealed class HttpTests
     {
         using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
+            builder.ConfigureLogging(logging => logging.ClearProviders());
             builder.UseSetting("Timestamping:RequestsPerMinute", "-1");
             builder.UseSetting("AllowedHosts", "not-localhost.invalid");
             builder.ConfigureServices(services => services.AddSingleton<IStartupFilter, ServerFactory.TestClientAddressFilter>());
@@ -272,6 +284,21 @@ public sealed class HttpTests
         Assert.Equal(HttpStatusCode.OK, (await second.PostAsync("/tsa", Query())).StatusCode);
         Assert.Equal(HttpStatusCode.TooManyRequests, (await third.PostAsync("/tsa", Query())).StatusCode);
         Assert.Equal(2, factory.Signer.SignatureCount);
+    }
+
+    [Fact]
+    public async Task MalformedRequestsDoNotConsumeGlobalSigningCapacity()
+    {
+        using var factory = new ServerFactory(1);
+        using var first = factory.Client("192.0.2.1");
+        using var second = factory.Client("192.0.2.2");
+        using var third = factory.Client("192.0.2.3");
+        using var invalid = await first.PostAsync("/tsa", new StringContent("invalid content type"));
+        Assert.Equal(HttpStatusCode.UnsupportedMediaType, invalid.StatusCode);
+        using var malformed = await second.PostAsync("/tsa", Query([1, 2, 3]));
+        Assert.Equal(HttpStatusCode.OK, malformed.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await third.PostAsync("/tsa", Query())).StatusCode);
+        Assert.Equal(1, factory.Signer.SignatureCount);
     }
 
     [Fact]

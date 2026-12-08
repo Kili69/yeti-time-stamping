@@ -13,7 +13,8 @@ public sealed class TimestampAuthority(ITimestampSigner signer, ITimestampClock 
     private const string TstInfoOid = "1.2.840.113549.1.9.16.1.4";
     private static readonly Asn1Tag Context0 = new(TagClass.ContextSpecific, 0, true);
 
-    public async Task<byte[]> RespondAsync(ReadOnlyMemory<byte> encodedRequest, CancellationToken cancellationToken)
+    public async Task<byte[]> RespondAsync(ReadOnlyMemory<byte> encodedRequest, CancellationToken cancellationToken,
+        Func<bool>? tryAcquireSigningCapacity = null)
     {
         if (!Rfc3161TimestampRequest.TryDecode(encodedRequest, out var request, out var consumed) ||
             request is null || consumed != encodedRequest.Length || request.Version != 1)
@@ -34,6 +35,8 @@ public sealed class TimestampAuthority(ITimestampSigner signer, ITimestampClock 
             throw new InvalidOperationException("Configure a policy OID owned by the operator before issuing timestamps.");
         if (request.RequestedPolicyId is not null && request.RequestedPolicyId.Value != policy)
             throw new TimestampRejectedException(15, "The requested policy is not supported.");
+        if (tryAcquireSigningCapacity is not null && !tryAcquireSigningCapacity())
+            throw new SigningCapacityExceededException();
 
         var certificate = await signer.GetCertificateAsync(cancellationToken);
         var now = await clock.GetUtcNowAsync(cancellationToken);

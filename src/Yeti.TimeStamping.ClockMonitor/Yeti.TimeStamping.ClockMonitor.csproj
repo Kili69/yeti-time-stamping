@@ -13,5 +13,6 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Yeti.TimeStamping.Tests" />
     <None Update="appsettings.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <ProjectReference Include="..\Yeti.TimeStamping.Logging\Yeti.TimeStamping.Logging.csproj" />
   </ItemGroup>
 </Project>

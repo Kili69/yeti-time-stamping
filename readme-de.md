@@ -4,7 +4,7 @@
 
 <p align="center"><img src="./src/Yeti.TimeStamping.Server/wwwroot/images/yeti-logo.png" alt="yeti-time-stamping Logo" width="180"></p>
 <p align="center"><strong>Anonyme RFC-3161-Zeitstempel fuer Windows </strong></p>
-<p align="center"><a href="#12-aktualisierung"><img src="https://img.shields.io/badge/version%20format-1.yyyyMMddNN-0A66C2" alt="Komponenten-Versionsformat 1.yyyyMMddNN"></a> <img src="https://img.shields.io/badge/platform-Windows-0078D4" alt="Windows"> <img src="https://img.shields.io/badge/.NET-10-512BD4?logo=dotnet&logoColor=white" alt=".NET 10"> <img src="https://img.shields.io/badge/PowerShell-5.1%20%2F%207-5391FE?logo=powershell&logoColor=white" alt="Windows PowerShell 5.1 oder PowerShell 7"></p>
+<p align="center"><a href="developer.md#update"><img src="https://img.shields.io/badge/version%20format-1.yyyyMMddNN-0A66C2" alt="Komponenten-Versionsformat 1.yyyyMMddNN"></a> <img src="https://img.shields.io/badge/platform-Windows-0078D4" alt="Windows"> <img src="https://img.shields.io/badge/.NET-10-512BD4?logo=dotnet&logoColor=white" alt=".NET 10"> <img src="https://img.shields.io/badge/PowerShell-5.1%20%2F%207-5391FE?logo=powershell&logoColor=white" alt="Windows PowerShell 5.1 oder PowerShell 7"></p>
 <p align="center">C# · ASP.NET Core · .NET 10 · PowerShell · Windows Services</p>
 
 ---
@@ -15,7 +15,7 @@
 
 ## In diesem Artikel
 
-<p align="center"><a href="#3-schnellstart">Schnellstart</a> &bull; <a href="#4-so-funktioniert-es">Architektur</a> &bull; <a href="#5-voraussetzungen">Voraussetzungen</a> &bull; <a href="#6-installation">Installation</a> &bull; <a href="#7-konfiguration">Konfiguration</a> &bull; <a href="#9-verlaessliche-uhrzeit">Zeitquellen</a> &bull; <a href="#12-aktualisierung">Aktualisierung</a> &bull; <a href="#13-fehlerbehebung">Fehlerbehebung</a> &bull; <a href="#16-weitere-dokumentation">Dokumentation</a></p>
+<p align="center"><a href="#3-schnellstart">Schnellstart</a> &bull; <a href="#4-so-funktioniert-es">Architektur</a> &bull; <a href="#5-voraussetzungen">Voraussetzungen</a> &bull; <a href="#6-installation">Installation</a> &bull; <a href="#7-konfiguration">Konfiguration</a> &bull; <a href="#9-verlaessliche-uhrzeit">Zeitquellen</a> &bull; <a href="developer.md#update">Aktualisierung</a> &bull; <a href="#11-fehlerbehebung">Fehlerbehebung</a> &bull; <a href="#14-weitere-dokumentation">Dokumentation</a></p>
 
 <details>
 <summary><b>Alle Abschnitte</b></summary>
@@ -30,13 +30,11 @@
 8. [Zertifikate und Schluesselzugriff](#8-zertifikate-und-schluesselzugriff)
 9. [Verlaessliche Uhrzeit](#9-verlaessliche-uhrzeit)
 10. [Client-Nutzung und Protokoll](#10-client-nutzung-und-protokoll)
-11. [Oeffentliche Statusseite](#11-oeffentliche-statusseite)
-12. [Aktualisierung](#12-aktualisierung)
-13. [Fehlerbehebung](#13-fehlerbehebung)
-14. [Sicherheit und Einschraenkungen](#14-sicherheit-und-einschraenkungen)
-15. [Mitwirken und Support](#15-mitwirken-und-support)
-16. [Weitere Dokumentation](#16-weitere-dokumentation)
-17. [Lizenz](#17-lizenz)
+11. [Fehlerbehebung](#11-fehlerbehebung)
+12. [Sicherheit und Einschraenkungen](#12-sicherheit-und-einschraenkungen)
+13. [Mitwirken und Support](#13-mitwirken-und-support)
+14. [Weitere Dokumentation](#14-weitere-dokumentation)
+15. [Lizenz](#15-lizenz)
 
 </details>
 
@@ -138,13 +136,11 @@ Quellcode-Build und Entwicklungswerkzeuge stehen unter [Entwicklungsvoraussetzun
 
 <a id="beide-windows-dienste-automatisch-installieren-oder-aktualisieren"></a>
 
-### Beide Windows-Dienste installieren
-
-1. Beziehe das passende Paket aus deinem Build-/Releaseprozess:
+1. Lade das zu deiner Architektur passende Paket unter [Releases](https://github.com/Kili69/yeti-time-stamping/releases) herunter:
    `yeti-time-stamping-win-x64.zip` oder `yeti-time-stamping-win-arm64.zip`.
-   Die Paketerstellung beschreibt [Publish and package](developer.md#publish-and-package); CI erstellt nicht automatisch GitHub Releases.
+   Die ersten Pakete sind noch nicht veroeffentlicht.
 2. Entpacke das gesamte ZIP, beispielsweise nach `C:\Packages\yeti-time-stamping`.
-   Es enthaelt `Install-YetiTsa.ps1`, `README.md`, `Server` und `ClockMonitor` mit Laufzeiten, Webdateien und JSON-Vorlagen.
+   Es enthaelt `Install-YetiTsa.ps1`, `README.md`, `LICENSE`, `Server` und `ClockMonitor` mit Laufzeiten, Webdateien und JSON-Vorlagen.
    Zertifikate und private Schluessel sind nie enthalten.
 3. Stelle die Zertifikate bereit und pruefe die Zeitquellen. Oeffne eine **administrative PowerShell** und lies die Hilfe:
 
@@ -181,10 +177,10 @@ Der [Installer](tools/Install-YetiTsa.ps1) unterstuetzt diese Neuinstallationspa
 | Parameter | Beschreibung | Standard |
 |---|---|---|
 | `-PolicyOid` | Eigene TSA-Policy; bei unbeaufsichtigter Neuinstallation Pflicht | Interaktiv kann ein gueltiger Paketwert erhalten bleiben |
-| `-CertificateThumbprint` | Explizites TSA-Zertifikat; Alias `-Thumbprint` | Geeignetes Zertifikat mit spaetestem `NotAfter` |
+| `-TsaCertificateThumbprint` | Explizites TSA-Zertifikat; Kompatibilitaetsaliase `-CertificateThumbprint` und `-Thumbprint` | Geeignetes, im Maschinenkontext vertrauenswuerdiges Zertifikat mit spaetestem `NotAfter` |
 | `-TlsCertificateThumbprint` | Separates HTTPS-Zertifikat | Interaktive Auswahl; unbeaufsichtigt spaetestes geeignetes `NotAfter` |
 | `-InstallDirectory` | Neues lokales Programmverzeichnis | `%ProgramFiles%\yeti-time-stamping` |
-| `-DataDirectory` | Neues, nicht ueberlappendes lokales Attestationsverzeichnis | `%ProgramData%\yeti-time-stamping` |
+| `-DataDirectory` | Neues, nicht ueberlappendes lokales Verzeichnis fuer Attestation und Standardlogs | `%ProgramData%\yeti-time-stamping` |
 | `-ProgramDirectory` | Publizierte Quelle mit beiden Komponenten | Installer-Verzeichnis |
 | `-Port` | Listener-Port; Alias `-HttpsPort` | HTTPS 443; HTTP 80 |
 | `-Http` | Ausdruecklich HTTP statt HTTPS, kein zusaetzlicher Listener | Aus |
@@ -196,9 +192,22 @@ Der [Installer](tools/Install-YetiTsa.ps1) unterstuetzt diese Neuinstallationspa
 | `-WhatIf` | Ohne Aenderungen pruefen und anzeigen | Aus |
 
 Thumbprints sind auch unbeaufsichtigt optional. Eine ungueltige explizite Auswahl fuehrt zum Abbruch statt zu einer Ersatzwahl.
+Der Installer verwendet englische Eingaben/Hilfe und trennt **TSA-Signatur** klar
+von der **TLS-/HTTPS-Zertifikatsauswahl**. TSA-Kandidaten muessen die Kettenpruefung
+im Maschinenkontext einschliesslich Zeitstempelzweck und Sperrpruefung bestehen.
+Nicht vertrauenswuerdige Kandidaten werden mit Thumbprint und Kettenstatus
+uebersprungen; eine explizite Auswahl wird abgewiesen. Verifizierte CA-Zertifikate
+gehoeren in die Stamm-/Zwischenzertifizierungsstellenspeicher des Computers;
+erforderliche CRL-/OCSP-Endpunkte muessen erreichbar sein.
+Der Installer importiert keine Vertrauensanker und umgeht keine Prueffehler.
 Die OID-Pruefung bestaetigt nur die Syntax, nicht die Zuteilung: mindestens zwei Dezimalkomponenten ohne Vorzeichen, Leerzeichen oder fuehrende Nullen; erste Komponente 0, 1 oder 2, zweite bei 0/1 hoechstens 39.
-Der installierte Listener bindet `0.0.0.0` statt des Entwicklungs-Loopback-Endpunkts.
-Firewallregeln, Zertifikatsvertrauen und W32Time werden nicht eingerichtet.
+Der installierte Listener verwendet wie die Quellvorlage `ListenAddress: "*"` fuer alle verfuegbaren IPv4-/IPv6-Adressen.
+Installation und Updates setzen Beschreibungen fuer beide Dienste und pflegen die
+Windows-Firewallregel `Yeti.TimeStamping.Server.Inbound`: eingehendes TCP auf dem
+konfigurierten Port, beschraenkt auf TSA-Programm/Dienst, auf allen Netzwerkprofilen.
+Schraenke Quelladressen/Profile bei Bedarf ein; Updates setzen das Profil auf alle zurueck.
+Domaenenrichtlinien oder vorgeschaltete Firewalls koennen den Zugriff weiterhin
+blockieren. Zertifikatsvertrauen und W32Time werden nicht eingerichtet.
 
 Ersetze fuer eigene Quellen die reservierten Beispielhosts durch tatsaechliche vertrauenswuerdige Quellen:
 
@@ -217,7 +226,32 @@ Fuer ausdrueckliches HTTP im geschuetzten Netz verwende `-Http -Port 8080`; TLS 
 Vorhandene Zielverzeichnisse und belegte Listener-Ports verhindern eine Neuinstallation.
 Bei Fehlern werden neue Dienste/Ereignisquellen und Schluessel-ACL-Aenderungen zurueckgenommen; Dateien bleiben zur Pruefung erhalten, Ruecknahmefehler werden gemeldet.
 Frameworkabhaengig publizierte Programme werden ebenfalls unterstuetzt, benoetigen aber installierte .NET-10-/ASP.NET-Core-Runtimes; der Installer prueft sie.
-Fuer vorhandene Dienste gilt [Aktualisierung](#12-aktualisierung), nicht der Neuinstallationsparametersatz.
+Fuer vorhandene Dienste gilt [Aktualisierung](developer.md#update), nicht der Neuinstallationsparametersatz.
+
+### Deinstallation
+
+Fuehre das Installationsskript als Administrator aus; publizierte Programme sind nicht erforderlich:
+
+```powershell
+.\Install-YetiTsa.ps1 -Uninstall -WhatIf
+.\Install-YetiTsa.ps1 -Uninstall
+```
+
+> [!CAUTION]
+> Die Deinstallation loescht beide Dienste, Programme, Konfiguration,
+> Attestationsdaten, Logverzeichnisse und Update-Backups endgueltig. Auch die
+> verwaltete Firewallregel, Ereignisquellen und privaten Schluesselrechte der
+> Server-SID werden entfernt. Zertifikate, private Schluessel und vorhandene
+> Eintraege im Anwendungsereignisprotokoll bleiben erhalten.
+
+Pruefe die angezeigten Pfade und bestaetige mit `YES`. `-NonInteractive` ueberspringt
+diese Bestaetigung. Die Pfade stammen aus Dienstregistrierung und installierter
+Konfiguration; Installationsparameter wie `-Port` oder `-DataDirectory` sind nicht erlaubt.
+Wurden die Dienste bereits entfernt, gib das urspruengliche `-InstallDirectory` an.
+Die installierte Konfiguration muss noch existieren; bei fehlenden Zertifikaten
+wird ausdruecklich vor nicht bereinigbaren Schluesselrechten gewarnt.
+Geschuetzte Verzeichnisse, Git-Repositories und Baeume mit Junctions/Symlinks werden abgelehnt.
+Loeschungen werden nicht zurueckgenommen; pruefe bei Fehlern verbliebene Pfade vor einem erneuten Lauf.
 
 <details>
 <summary><b>Clock-Monitor manuell als Dienst registrieren</b></summary>
@@ -225,6 +259,7 @@ Fuer vorhandene Dienste gilt [Aktualisierung](#12-aktualisierung), nicht der Neu
 Bevorzuge den obigen Installer fuer abgestimmte Dienst- und Schluesselrechte.
 Kopiere fuer eine manuelle Monitorinstallation publizierte Dateien nach `C:\Services\Yeti.TimeStamping.ClockMonitor`, bearbeite dessen JSON und erstelle/schuetze das lokale Attestationsverzeichnis selbst.
 Stimme Server-/Monitorpfade ab; Monitor erhaelt Schreib-, Server nur Leserechte.
+Erstelle ein eigenes geschuetztes Logverzeichnis mit Schreibrechten fuer den Monitor.
 Bei frameworkabhaengiger Ausgabe muss die erforderliche Runtime installiert sein.
 Fuehre danach in einer administrativen PowerShell aus:
 
@@ -269,9 +304,9 @@ Doppelpunkte bezeichnen verschachtelte JSON-Objekte; Backslashes in JSON-Pfaden 
 
 | JSON-Schluessel | Bedeutung und Standard |
 |---|---|
-| `Timestamping:CertificateThumbprint` | Expliziter TSA-SHA-1-Thumbprint: 40 Hexzeichen ohne Leerzeichen; SHA-1 dient der Auswahl, nicht der Signatur |
+| `Timestamping:CertificateThumbprint` | In der Vorlage leer; 40 Hexzeichen ohne Leerzeichen konfigurieren. SHA-1 dient der Auswahl, nicht der Signatur |
 | `Timestamping:CertificateStoreName` | Zertifikatsspeicher; `My` |
-| `Timestamping:CertificateStoreLocation` | Optionsstandard und Installer: `LocalMachine`; Quellvorlage: `CurrentUser` des laufenden Kontos |
+| `Timestamping:CertificateStoreLocation` | `LocalMachine`, auch in Quellvorlage und Installer; mit Schluesselberechtigung fuer `LocalService` geeignet |
 | `Timestamping:PolicyOid` | Eigene Policy-OID; kein verwendbarer Produktivstandard |
 | `Timestamping:ClockAttestationPath` | Absoluter lokaler Pfad wie beim Monitor |
 | `Timestamping:ClockAttestationMaxAgeSeconds` | Maximalalter; 60 Sekunden |
@@ -281,9 +316,53 @@ Doppelpunkte bezeichnen verschachtelte JSON-Objekte; Backslashes in JSON-Pfaden 
 | `Timestamping:BannedIpAddressesOrRanges` | IPv4-/IPv6-Adressen oder kanonische CIDR-Netze; leere Liste |
 | `WebServer:Protocol` | Genau ein `https`- (Standard) oder ausdruecklicher `http`-Listener |
 | `WebServer:Port` | 1-65535; ohne Angabe HTTPS 443 / HTTP 80; Quellvorlage explizit 7102 |
-| `WebServer:ListenAddress` | Bindungs-IP; Standard/Quellvorlage `127.0.0.1`, Installer `0.0.0.0` |
-| `WebServer:CertificateThumbprint` | Optionale TLS-Auswahl in `LocalMachine\My`; sonst spaetestes geeignetes `NotAfter` |
-| `AllowedHosts` | Akzeptierte Hostnamen, semikolongetrennt; Quellvorlage `localhost;127.0.0.1`, Installer `*` |
+| `WebServer:ListenAddress` | Standard `*`: alle verfuegbaren IPv4-/IPv6-Schnittstellen; eine konkrete IP beschraenkt die Bindung |
+| `WebServer:CertificateThumbprint` | Standard leer; optionale TLS-Auswahl in `LocalMachine\My`, sonst spaetestes geeignetes `NotAfter` |
+| `AllowedHosts` | Akzeptierte Hostnamen, semikolongetrennt; Standard `*` erlaubt jeden Host-Header, nicht nur vertrauenswuerdige Clients |
+
+### Protokollierung
+
+Beide Windows-Dienste schreiben **Information, Warning, Error und Critical** nach
+**Windows-Protokolle > Anwendung**, mit `Yeti.TimeStamping.Server` beziehungsweise
+`Yeti.TimeStamping.ClockMonitor` als Ereignisquelle. Der Installer registriert diese Quellen.
+Konsolenstarts schreiben keine Windows-Ereignisse.
+
+Zusaetzlich schreiben beide Dienste **Debug und hoeher** in UTF-8-Dateien,
+einschliesslich UTC-Zeitstempel, Kategorien und Fehlerdetails:
+
+| Dienst | Standard fuer `Logging:File:Path` |
+|---|---|
+| Server | `%ProgramData%\yeti-time-stamping\Logs\Server\server.log` |
+| Clock-Monitor | `%ProgramData%\yeti-time-stamping\Logs\ClockMonitor\clock-monitor.log` |
+
+Die aktive `.log` wird niemals groesser als **1 MiB (1.048.576 Bytes)**. Vor einer
+Ueberschreitung wird ihr Inhalt in denselben Dateinamen mit der Erweiterung `.save`
+kopiert, eine bisherige Sicherung ueberschrieben und die aktive Datei geleert.
+Ein einzelner uebergrosser Eintrag wird an UTF-8-Zeichengrenzen aufgeteilt.
+Erhalten bleiben nur die aktuelle Datei und eine Sicherung; dies ist Diagnoseprotokollierung,
+kein dauerhaftes Auditarchiv.
+
+`Logging:File:Path` in der bestehenden `appsettings.json` jedes Dienstes legt einen
+absoluten lokalen `.log`-Pfad fest. Danach ist ein Neustart erforderlich.
+Umgebungsvariablen innerhalb dieses Pfades werden expandiert. Beispiel fuer das
+bestehende `Logging`-Objekt des Servers:
+
+```json
+"File": {
+  "Path": "D:\\YetiLogs\\Server\\server.log",
+  "LogLevel": {
+    "Default": "Debug"
+  }
+}
+```
+
+Jeder Dienst benoetigt ein eigenes dediziertes Verzeichnis. Der Installer richtet
+geschuetzte Verzeichnisse ein und gibt nur der jeweiligen Dienst-SID Schreibrechte;
+der Server behaelt ausschliesslich Lesezugriff auf die Attestation.
+Bei Neuinstallationen verschiebt `-DataDirectory` auch die Standard-Logunterverzeichnisse;
+ausdruecklich angepasste Logpfade bleiben erhalten. Bei manuellen Pfadaenderungen
+muessen Verzeichnis und ACLs vor dem Neustart bereitstehen.
+Ungueltige Pfade sowie Schreib-/Rotationsfehler werden gemeldet statt Logs still zu verwerfen.
 
 ### IP-Sperren und Anfragezulassung
 
@@ -302,15 +381,15 @@ Sperren gelten fuer den gesamten Server einschliesslich Startseite und Health-En
 CIDR-Eintraege muessen die Netzwerkadresse angeben, etwa `192.0.2.0/24` statt `192.0.2.5/24`; ungueltige Eintraege verhindern den Start.
 IPv4-mapped IPv6-Quelladressen werden als IPv4 behandelt.
 
-Client-Identitaet ist die **Quell-IP der direkten Verbindung**, nicht `Forwarded` oder `X-Forwarded-For`.
+Client-Identitaet ist die **Quell-IP der direkten Verbindung** (IPv6-Clients werden pro /64 erfasst), nicht `Forwarded` oder `X-Forwarded-For`.
 Clients hinter derselben NAT-Adresse teilen sich die Wartezeit. Vertrauenswuerdige Proxybehandlung ist nicht automatisch aktiviert.
 Pro IP darf nur eine zugelassene `/tsa`-Anfrage gleichzeitig laufen; nach Abschluss beginnt die Wartezeit, auch bei Protokoll-, Transport- oder Signaturfehlern.
 HTTP 429 enthaelt `Retry-After`; abgewiesene Wiederholungen verlaengern die Wartezeit nicht, es gibt keine Warteschlange.
 Die Zeitmessung verwendet eine monotone Uhr.
 
 IP-Zustaende bleiben im Arbeitsspeicher, maximal 10.000 Eintraege; abgelaufene inaktive Eintraege werden bei Bedarf entfernt.
-Bei voller Kapazitaet erhalten neue Clients HTTP 503. Neustarts loeschen Wartezeiten, nicht Datei-Sperren.
-Das globale Minutenlimit gilt zusaetzlich und pro Instanz; diese Regeln ersetzen keinen vorgeschalteten oder verteilten DDoS-Schutz.
+Bei voller Kapazitaet wird die aelteste abgeschlossene Wartezeit verdraengt; neue Clients erhalten HTTP 503 nur, wenn alle Eintraege laufende Anfragen sind. Neustarts loeschen Wartezeiten, nicht Datei-Sperren.
+Das globale Minutenlimit gilt zusaetzlich und pro Instanz und wird nur fuer validierte Anfragen belastet, die zum Signieren gelangen; diese Regeln ersetzen keinen vorgeschalteten oder verteilten DDoS-Schutz.
 
 ### Clock-Monitor konfigurieren
 
@@ -383,6 +462,9 @@ Loesche diese Sperrdatei nicht waehrend des Betriebs.
 ## 8. Zertifikate und Schluesselzugriff
 
 ### TSA-Signaturzertifikat
+
+Die [TSA-Zertifikatsanleitung](readme-tsa-certificates-de.md) beschreibt die
+Beantragung bei Standalone- und Enterprise-AD-CS mit Maschinenschluessel in `LocalMachine\My`.
 
 1. Erzeuge auf dem Zielhost einen dedizierten RSA-Schluessel mit mindestens 2048 Bit, vorzugsweise 3072, nach Moeglichkeit nicht exportierbar.
    Uebergib den CSR an deine CA und verknuepfe das ausgestellte Zertifikat mit dem lokalen privaten Schluessel.
@@ -460,59 +542,7 @@ Dieser Listener ist standardmaessig nicht aktiv und keine Empfehlung fuer extern
 - Positive zufaellige Seriennummern haben bis zu 160 Bit; Eindeutigkeit ist probabilistisch. Strenge globale Sequenzen erfordern vor Produktivbetrieb einen transaktionalen instanzuebergreifenden Seriennummernspeicher.
 - `/health/live` belegt nur Prozesslebendigkeit. Ueberwache Zeitquellen, Zertifikate und Schluesselzugriff und verifiziere echte Anfragen extern fuer Betriebsbereitschaft.
 
-## 11. Oeffentliche Statusseite
-
-Die anonyme Startseite zeigt Yeti-Logo, Produktversion der geladenen Server-Assembly, prozesslokale Zaehler und oeffentliche TSA-Zertifikatsdaten:
-Subject, Issuer, Seriennummer, SHA-1-Thumbprint, SHA-256-Fingerabdruck, UTC-Gueltigkeit und RSA-Schluesselgroesse.
-Speicherort und Schutz des privaten Schluessels werden nicht veroeffentlicht.
-Die konfigurierte Policy-OID wird ohne ungepruefte Konformitaetsaussage angezeigt.
-
-Die hoechstpriorisierte akzeptierte Sprache in `Accept-Language` waehlt Deutsch fuer `de` und deutsche Regionalvarianten; sonst Englisch, auch bei fehlenden/ungueltigen Angaben.
-Qualitaetswerte werden beachtet, `q=0` wird ignoriert.
-Cookies und Query-Parameter ueberschreiben die Sprache nicht.
-Texte/Beispielplatzhalter sind lokalisiert; Zertifikatsdaten, OID, UTC-Format und Version bleiben unveraendert.
-
-## 12. Aktualisierung
-
-Das Header-Badge zeigt das **Versionsformat**, keine veroeffentlichte Version:
-`<major>.<yyyyMMdd><counter>`; die gemeinsame Major ist aktuell `1`, Zaehler sind pro Komponente getrennt und werden taeglich in UTC zurueckgesetzt (`01`-`99`).
-Ausserhalb von `main` wird ein Branch-Suffix angehaengt. Dies ist kein Semantic Versioning.
-Aenderungen stehen im [Changelog](changelog.md), Build-/Releasedetails unter [Versioning and CI](developer.md#versioning-and-ci).
-
-> [!CAUTION]
-> Automatische Updates unterstuetzen nur `Yeti.TimeStamping.Server` und `Yeti.TimeStamping.ClockMonitor`.
-> Alte Dienste `TimeStamping.Server` / `TimeStamping.ClockMonitor` werden vor Aenderungen abgewiesen.
-> Plane eine Neuinstallation mit neuen Dienst-SID-Rechten; loesche keine Zertifikate oder privaten Schluessel.
-
-1. Pruefe Versionshinweise und bereite notwendige Konfigurationsmigrationen vor; Updates uebernehmen keine neuen JSON-Standardwerte.
-   Sichere bei Altinstallationen die Konfiguration, nimm alte Dienste ausser Betrieb/entferne sie, bereite neue Datei-/Schluesselrechte vor und entferne alte SID-Zugriffe gezielt.
-   JSON-Abschnitte wie `Timestamping` und `ClockMonitor` bleiben unveraendert.
-2. Entpacke das neue Paket **ausserhalb von Installations- und Datenverzeichnis**.
-3. Starte seinen Installer als Administrator:
-
-   ```powershell
-   C:\Packages\yeti-time-stamping\Install-YetiTsa.ps1 -WhatIf -NonInteractive
-   C:\Packages\yeti-time-stamping\Install-YetiTsa.ps1 -NonInteractive
-   ```
-
-4. Pruefe echte Clientanfragen und Protokolle. Archiviere/entferne Sicherungen erst nach betrieblicher Abnahme manuell.
-
-Bei zwei vorhandenen Diensten ermittelt der Installer automatisch ihren gemeinsamen Installationspfad, auch bei eigenen Verzeichnissen.
-Ein explizites `-InstallDirectory` muss passen.
-Teilinstallationen oder nicht unterstuetzte Konten/Zustaende/Pfade fuehren ohne Aenderungen zum Abbruch.
-Konfigurationsparameter wie `-PolicyOid`, `-Port` und `-DataDirectory` werden bei Updates abgewiesen; eine neue Policy-OID ist nicht erforderlich.
-
-Beide `appsettings.json` bleiben **bytegenau erhalten**, ebenso Datenpfad, Dienstregistrierungen/-konten und private Schluessel-ACLs.
-Der Installer stellt neue Programme vor dem Stoppen bereit, stoppt Server und dann Monitor, sichert alte Verzeichnisse als `Backup-<UTC-Zeit>-<ID>` und ersetzt beide Programmverzeichnisse vollstaendig.
-Er startet Monitor und dann Server und verlangt eine **neue** gueltige Attestation sowie einen lokalen Listener-/TSA-Zugriffstest.
-Zuvor gestoppte Dienste starten voruebergehend zur Verifikation und werden danach wieder gestoppt; rechne mit Betriebsunterbrechung.
-Die lokale HTTPS-Pruefung pinnt das ausgewaehlte Zertifikat und ersetzt keine clientseitige DNS-/Vertrauenskettentests.
-
-Bei Fehlern werden vorige Programme/Dienstzustaende wiederhergestellt und Ruecknahmefehler gemeldet.
-Sicherungen und gegebenenfalls fehlgeschlagene Programme bleiben fuer Diagnose/manuelle Wiederherstellung erhalten.
-Es gibt keine automatische Sicherungsbereinigung oder Deinstallation.
-
-## 13. Fehlerbehebung
+## 11. Fehlerbehebung
 
 | Symptom | Wahrscheinliche Ursache | Massnahme |
 |---|---|---|
@@ -520,6 +550,7 @@ Es gibt keine automatische Sicherungsbereinigung oder Deinstallation.
 | `timeNotAvailable` | Fehlende, alte, zukuenftige oder unzulaessige Attestation | Monitorereignisse, Quellenerreichbarkeit/Quorum, Pfad, ACLs und Hostsynchronisation pruefen |
 | Monitor beendet Verarbeitung | Attestation kann nicht entfernt werden oder Schreibsperre ist belegt | Verzeichnisrechte korrigieren; konkurrierende Schreiber stoppen; keine aktive Sperre entfernen |
 | HTTPS startet nicht | Fehlendes/ungeeignetes TLS-Zertifikat oder unzugreifbarer Schluessel | `LocalMachine\My`, EKU, Gueltigkeit, Thumbprint und Server-SID-Rechte pruefen |
+| TCP-Verbindung zum TSA-Port scheitert | Fehlender Listener, lokale/Domaenen-Firewallrichtlinie oder vorgeschalteter Filter | Lokal `Get-NetTCPConnection -State Listen -LocalPort 443` pruefen (Port anpassen); `Get-NetFirewallRule -Name Yeti.TimeStamping.Server.Inbound` und Netzrichtlinien kontrollieren; Altinstallationen benoetigen den aktualisierten Installer |
 | Signatur scheitert | TSA-EKU/Schluessel/Policy ungueltig, abgelaufen oder unzugreifbar | Dedizierte Zertifikatsregeln, OID und Serverereignisse pruefen; nach Rotation neu starten |
 | HTTP 403 / 429 / 503 | IP-Sperre / Wartezeit oder globales Limit / volle IP-Zustaende | Direkte Quell-IP, kanonische CIDRs, `Retry-After` und vorgeschaltete Limits pruefen |
 | Einstellungen scheinbar ignoriert | Falsche JSON-Datei oder nicht unterstuetzte Ueberschreibung | Bereitgestellte `appsettings.json` des Prozesses bearbeiten und neu starten |
@@ -530,21 +561,19 @@ Es gibt keine automatische Sicherungsbereinigung oder Deinstallation.
 Lies **Windows-Ereignisanzeige > Windows-Protokolle > Anwendung** mit den beiden Dienstnamen als Quellen.
 Konsolenstarts zeigen Messergebnisse/Fehler direkt; Entwicklung beschreibt [Run locally](developer.md#run-locally).
 
-## 14. Sicherheit und Einschraenkungen
+## 12. Sicherheit und Einschraenkungen
 
-- Erzwinge HTTPS fuer externe Clients. HTTP ist ausdruecklich und nur hinter vertrauenswuerdigem TLS-Ingress oder fuer geschuetzte lokale Tests gedacht; keine automatische Weiterleitung, die binaere POSTs verlieren koennte.
-- Richte vertrauenswuerdige Proxies separat ein; beliebige Forwarded-Header werden nicht vertraut. Veroeffentliche keinen HTTP-Backend-Port.
-- Beschraenke `AllowedHosts`, Listener, Konfigurationsschreibrechte und private Schluesselrechte. Keine pauschalen LocalService-Freigaben.
-- Plane Erneuerung, Kompromittierungsreaktion, Sicherung/Wiederherstellung, Uhr-/Quellenausfall und Alarmierung. Providerseitiger Schluesselschutz und Sperrung bleiben Betriebsaufgaben.
-- Ergaenze globale Edge-Limits und DDoS-Schutz; Arbeitsspeicherregeln gelten nur fuer eine Instanz.
-- Die Anwendung speichert/protokolliert keine Dokumente, Anfragekoerper, Hashes, Nonces oder Tokens. Halte Infrastruktur-/IP-Protokolle separat aufbewahrungsarm; anonymer Zugriff bedeutet keine Unbeobachtbarkeit.
-- Betreibe den Monitor auf dem betroffenen Host. Eine andere VM oder ein unkontrollierter Sidecar belegt dessen Zeit nicht. Container duerfen nur die eigene Host-Attestation schreibgeschuetzt lesen; Managed Hosting ohne Host-Uhrzugriff ist nicht abgedeckt.
-- Lege TSA-Policy, Datenschutz, Aufbewahrung, Zertifikatsstatus und Vertrauenskette fest. Dieser Code ersetzt weder Konformitaetsbewertung noch HSM-Audit oder qualifizierten Zeitstempeldienst.
-- Builds/CI erzeugen keine produktiven TSA-Zertifikate oder Zugangsdaten.
+- **HTTPS:** HTTPS schuetzt Zeitstempelanfragen bei der Uebertragung. Ausdruecklich aktiviertes HTTP ist nur fuer geschuetzte lokale Tests oder ein Backend hinter vertrauenswuerdigem TLS-Ingress vorgesehen. Eine automatische HTTP-zu-HTTPS-Weiterleitung findet nicht statt.
+- **Host- und Netzwerkbeschraenkungen:** `AllowedHosts` begrenzt akzeptierte HTTP-Hostnamen, nicht die IP-Adressen der Clients. Die offenen `*`-Standards fuer Hosts und Listener sind keine Netzwerkzugriffskontrolle; eingeschraenkte Hostlisten, Listener-Bindings, Firewallregeln und IP-Sperren bestimmen die Freigabe. Ein HTTP-Backend-Port ist nicht fuer oeffentlichen Zugriff vorgesehen.
+- **Reverse Proxies:** Beliebigen Forwarded-Headern wird nicht vertraut. Die Einbindung vertrauenswuerdiger Proxies erfordert eine separate Konfiguration; die Anwendung verwendet die direkte Quell-IP zur Clientidentifikation.
+- **Zugriffsrechte:** Das Sicherheitsmodell setzt eingeschraenkte Schreibrechte fuer die Konfiguration und begrenzten Zugriff auf private Schluessel voraus. Dienstspezifische SIDs trennen den Schreibzugriff des Monitors vom Lese-/Signaturzugriff des Servers; pauschale LocalService-Rechte schwaechen diese Grenze.
+- **Zertifikats- und Schluessellebenszyklus:** Zertifikatserneuerung, Sperrung, Reaktion auf Kompromittierung, Sicherung/Wiederherstellung und providerseitiger Schluesselschutz bleiben Aufgaben der Betriebsumgebung. Builds und CI erzeugen keine produktiven TSA-Zertifikate oder Zugangsdaten.
+- **Verfuegbarkeit:** Arbeitsspeicherbasierte Anfragelimits gelten fuer eine Instanz und ersetzen weder globale Edge-Limits noch DDoS-Schutz. Uhr- oder Zeitquellenausfaelle koennen die Zeitstempelausstellung verhindern; Betriebsueberwachung und Alarmierung liegen ausserhalb der Anwendung.
+- **Datenschutz:** Die Zeitstempelverarbeitung speichert oder protokolliert keine Dokumente, Anfragekoerper, Hashes, Nonces oder Tokens. Framework-Diagnoselogs koennen URLs, IP-Adressen und weitere Verbindungsmetadaten enthalten; Logzugriff und Aufbewahrung unterliegen deshalb betrieblichen Beschraenkungen. Infrastruktur-/Netzwerkkomponenten koennen weitere Metadaten speichern; anonymer Zugriff bedeutet keine Unbeobachtbarkeit.
+- **Host-Uhr als Systemgrenze:** Der Monitor misst die Uhr des Hosts, auf dem er laeuft. Eine andere VM oder ein unkontrollierter Sidecar belegt dessen Zeit nicht. Container sind auf schreibgeschuetzten Zugriff auf die eigene Host-Attestation beschraenkt; Managed Hosting ohne Host-Uhrzugriff ist nicht abgedeckt.
+- **Vertrauen und Konformitaet:** TSA-Policy, Datenschutz, Aufbewahrung, Zertifikatsstatus und Vertrauensketten haengen von der jeweiligen Bereitstellung ab. Diese Implementierung ist kein qualifizierter Zeitstempeldienst und ersetzt weder eine Konformitaetsbewertung noch ein HSM-Audit.
 
-[TODO: Privaten Meldekanal fuer Sicherheitsluecken festlegen und SECURITY.md ergaenzen, bevor Sicherheitsmeldungen angefordert werden.]
-
-## 15. Mitwirken und Support
+## 13. Mitwirken und Support
 
 Beginne fuer Entwicklung, Quellcode-Build, Tests und Paketbau mit dem [Entwicklerhandbuch](developer.md#build-and-test) und seiner [Beitragscheckliste](developer.md#contribution-checklist).
 Die [Code-Referenz](code-map.md) ordnet Komponenten und Tests zu, statt sie hier zu duplizieren.
@@ -553,12 +582,16 @@ Nimm keine Schluessel, Anfrageinhalte oder sensiblen Betriebsdaten in Meldungen 
 
 [TODO: Supportkanal und Pull-Request-Regeln mit den Repository-Verantwortlichen bestaetigen.]
 
-## 16. Weitere Dokumentation
+## 14. Weitere Dokumentation
 
+- [TSA-Zertifikate](readme-tsa-certificates-de.md) - Ausstellung mit Standalone- und Enterprise-CA, Maschinenschluesselspeicher, Pruefung und Dienstrechte.
 - [developer.md](developer.md) - Entwicklerhandbuch: Architektur, Datenfluesse, Schnittstellen, Sicherheit, Betrieb und Tests.
+- [Oeffentliche Statusseite](developer.md#public-status-page) - Angezeigte Zertifikatsdaten und Sprachauswahl.
+- [Aktualisierung](developer.md#update) - Update-Ablauf, Konfigurationserhalt und Ruecknahme bei Fehlern.
 - [Code-Referenz](code-map.md) - Zweck und Zusammenhaenge aller Quell-, Skript-, Infrastruktur- und Testdateien.
 - [changelog.md](changelog.md) - Wichtige Aenderungen, Versionshistorie und Migrationshinweise.
 
-## 17. Lizenz
+## 15. Lizenz
 
-[TODO: SPDX-Lizenzkennung und Rechteinhaber festlegen sowie LICENSE ergaenzen. Derzeit ist keine Lizenzdatei vorhanden.]
+Quellcode, Dokumentation und projekteigene Ressourcen stehen unter der [Apache License 2.0](LICENSE) (`Apache-2.0`).
+Drittanbieterkomponenten unterliegen weiterhin ihren jeweiligen Lizenzen.

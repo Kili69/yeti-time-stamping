@@ -1,9 +1,9 @@
 # Code map
 
-yeti-time-stamping contains two .NET 10 executables and one shared test project.
+yeti-time-stamping contains two .NET 10 executables, a shared logging library and one test project.
 The server issues RFC-3161 timestamps; the clock monitor independently measures
-the same host's clock and publishes a local attestation. There is no shared
-runtime library, database, Azure dependency or administrative web application.
+the same host's clock and publishes a local attestation. There is no
+database, Azure dependency or administrative web application.
 
 For setup and contribution workflow, read the [developer guide](developer.md).
 For installation and operating requirements, read the [README](README.md).
@@ -13,10 +13,12 @@ For installation and operating requirements, read the [README](README.md).
 ```text
 yeti-time-stamping\
 |-- README.md                         Operator and client documentation (German)
+|-- README-TSA-CERTIFICATES.md        TSA certificate enrollment guide (English)
+|-- readme-tsa-certificates-de.md     TSA certificate enrollment guide (German)
 |-- changelog.md                      Notable changes and version history
 |-- developer.md                      Development and maintenance guide
 |-- code-map.md                       Repository and runtime navigation
-|-- yeti-time-stamping.sln             Both executables and the test project
+|-- yeti-time-stamping.sln             Executables, logging library and tests
 |-- global.json                       SDK selection
 |-- Directory.Build.props             Shared major version and build policy
 |-- Directory.Build.targets           Component version-generation hook
@@ -25,7 +27,8 @@ yeti-time-stamping\
 |   `-- dependabot.yml              Weekly dependency update configuration
 |-- src\
 |   |-- Yeti.TimeStamping.Server\       ASP.NET Core/Razor Pages application
-|   `-- Yeti.TimeStamping.ClockMonitor\ Worker service and NTP/NTS implementation
+|   |-- Yeti.TimeStamping.ClockMonitor\ Worker service and NTP/NTS implementation
+|   `-- Yeti.TimeStamping.Logging\      Shared event/file logging
 |-- tests\
 |   `-- Yeti.TimeStamping.Tests\        xUnit and companion PowerShell tests
 `-- tools\                          Versioning, packaging and installer tools
@@ -42,6 +45,10 @@ local version-counter state, not release notes.
 - [Yeti.TimeStamping.ClockMonitor](src/Yeti.TimeStamping.ClockMonitor/Yeti.TimeStamping.ClockMonitor.csproj)
   uses the generic host, Windows-service hosting and Bouncy Castle cryptographic
   primitives for NTS AES-SIV.
+- Both executables reference
+  [Yeti.TimeStamping.Logging](src/Yeti.TimeStamping.Logging/Yeti.TimeStamping.Logging.csproj),
+  which uses Microsoft.Extensions.Logging configuration and Windows EventLog
+  without adding an ASP.NET runtime dependency to the monitor.
 - [Yeti.TimeStamping.Tests](tests/Yeti.TimeStamping.Tests/Yeti.TimeStamping.Tests.csproj)
   references both executables and uses xUnit, ASP.NET Core test hosting and the
   .NET test SDK.
@@ -139,6 +146,13 @@ system time, and the attestation is not a replacement for W32Time configuration.
 After a crash, an existing file can remain; the server's maximum-age check bounds
 how long it can still be accepted.
 
+## Shared logging
+
+| File | Responsibility |
+|---|---|
+| [ServiceLogging.cs](src/Yeti.TimeStamping.Logging/ServiceLogging.cs) | Shared registration, deferred JSON path selection, Debug+ file filtering and Application Information+ service-only events. |
+| [RollingFileLoggerProvider.cs](src/Yeti.TimeStamping.Logging/RollingFileLoggerProvider.cs) | Exclusive writer, UTF-8 formatting, synchronized strict 1-MiB rotation, overwritten `.save` backup and explicit I/O errors. |
+
 ## Tests
 
 All files are in [tests/Yeti.TimeStamping.Tests](tests/Yeti.TimeStamping.Tests/).
@@ -151,10 +165,11 @@ All files are in [tests/Yeti.TimeStamping.Tests](tests/Yeti.TimeStamping.Tests/)
 | [HttpTests.cs](tests/Yeti.TimeStamping.Tests/HttpTests.cs) | In-memory server factory, HTTP contract, localization, public-page content, configuration behavior and removed administration routes. |
 | [ClientRequestProtectionTests.cs](tests/Yeti.TimeStamping.Tests/ClientRequestProtectionTests.cs) | IP/CIDR validation, bans, concurrent requests, cooldown timing and admission capacity. |
 | [WebServerTests.cs](tests/Yeti.TimeStamping.Tests/WebServerTests.cs) | TLS selection, listener validation and real HTTP/HTTPS endpoint isolation. |
+| [LoggingTests.cs](tests/Yeti.TimeStamping.Tests/LoggingTests.cs) | File/event provider filtering, exact byte limits, UTF-8 splitting, concurrency, rotation failures and shutdown lifecycle. |
 | [ClockMonitorTests.cs](tests/Yeti.TimeStamping.Tests/ClockMonitorTests.cs) | NTP validation, local UDP measurement, timing limits and attestation writer/worker behavior. |
 | [ClockQuorumTests.cs](tests/Yeti.TimeStamping.Tests/ClockQuorumTests.cs) | Parallel-source configuration, quorum agreement, outliers, ambiguity and source failures. |
 | [NtsTests.cs](tests/Yeti.TimeStamping.Tests/NtsTests.cs) | NTS-KE, AEAD vectors, authenticated packets, cookies and replay/error handling. |
-| [InstallerTests.cs](tests/Yeti.TimeStamping.Tests/InstallerTests.cs) and [Install-YetiTsa.Tests.ps1](tests/Yeti.TimeStamping.Tests/Install-YetiTsa.Tests.ps1) | PowerShell-host integration and installer helper regression checks. |
+| [InstallerTests.cs](tests/Yeti.TimeStamping.Tests/InstallerTests.cs) and [Install-YetiTsa.Tests.ps1](tests/Yeti.TimeStamping.Tests/Install-YetiTsa.Tests.ps1) | PowerShell-host integration, certificate/configuration/update checks, firewall/description rollback and safe uninstall/WhatIf/key-permission regression checks. |
 | [VersioningTests.cs](tests/Yeti.TimeStamping.Tests/VersioningTests.cs) | Built versions, independent counters, UTC reset, suffixes, invalid state and concurrent allocation. |
 | [TestSigning.cs](tests/Yeti.TimeStamping.Tests/TestSigning.cs) | Local test signer, test clock and shared test policy/options; not registered in production. |
 
@@ -169,7 +184,7 @@ All files are in [tests/Yeti.TimeStamping.Tests](tests/Yeti.TimeStamping.Tests/)
 | [tools/GenerateComponentVersion.cs](tools/GenerateComponentVersion.cs) | Validates version inputs, determines branch suffixes and atomically advances locked local daily counters. |
 | [tools/Version.proj](tools/Version.proj) | Small MSBuild entry point for writing a generated version without building an executable. |
 | [tools/New-GitHubBuildVersions.ps1](tools/New-GitHubBuildVersions.ps1) | GitHub Actions-only atomic tag reservations and version-job outputs through `gh api`. |
-| [tools/Install-YetiTsa.ps1](tools/Install-YetiTsa.ps1) | Elevated Windows installation/update workflow, package/certificate checks, two LocalService registrations, service-SID ACLs and startup verification. |
+| [tools/Install-YetiTsa.ps1](tools/Install-YetiTsa.ps1) | Elevated Windows install/update/uninstall workflow, package/certificate checks, LocalService registrations/descriptions, scoped inbound firewall rule, service-SID ACLs, startup verification and guarded artifact/key-grant cleanup. |
 | [tools/New-YetiTsaPackage.ps1](tools/New-YetiTsaPackage.ps1) | Windows self-contained x64/ARM64 package publishing and ZIP creation. |
 | [.github/workflows/ci.yml](.github/workflows/ci.yml) | Push version allocation, Windows/Linux solution tests and no-rebuild publishing; no release upload step. |
 | [.github/dependabot.yml](.github/dependabot.yml) | Weekly NuGet and GitHub Actions update checks. |

@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using Microsoft.Extensions.Options;
@@ -53,7 +54,8 @@ public sealed class NtpClockProbe(IOptions<ClockMonitorOptions> options, TimePro
         var address = addresses.FirstOrDefault(candidate => candidate.AddressFamily == AddressFamily.InterNetwork)
             ?? addresses.FirstOrDefault(candidate => candidate.AddressFamily == AddressFamily.InterNetworkV6)
             ?? throw new ClockMeasurementException("The configured time server has no usable address.");
-        return new IPEndPoint(address, port);
+        // A dual-mode NTS-KE connection can expose its IPv4 peer as mapped IPv6.
+        return new IPEndPoint(address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address, port);
     }
 }
 
@@ -118,7 +120,13 @@ public static class NtpProtocol
             measurement.RootDistanceMilliseconds > options.MaximumRootDistanceMilliseconds ||
             Math.Abs(measurement.OffsetMilliseconds) + measurement.RootDistanceMilliseconds >
                 options.MaximumClockOffsetMilliseconds)
-            throw new ClockMeasurementException("Clock offset or NTP measurement uncertainty exceeds the configured limits.");
+            throw new ClockMeasurementException(string.Create(CultureInfo.InvariantCulture,
+                $"Clock offset or NTP measurement uncertainty exceeds the configured limits. " +
+                $"Offset: {measurement.OffsetMilliseconds:R} ms. " +
+                $"Round trip: {measurement.RoundTripMilliseconds:R} ms (maximum {options.MaximumRoundTripMilliseconds:R} ms). " +
+                $"Root distance: {measurement.RootDistanceMilliseconds:R} ms (maximum {options.MaximumRootDistanceMilliseconds:R} ms). " +
+                $"Absolute offset + root distance: {Math.Abs(measurement.OffsetMilliseconds) + measurement.RootDistanceMilliseconds:R} ms " +
+                $"(maximum {options.MaximumClockOffsetMilliseconds:R} ms)."));
     }
 
     private static DateTimeOffset ReadTimestamp(ReadOnlySpan<byte> timestamp, DateTimeOffset reference)

@@ -1,6 +1,8 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Hosting.WindowsServices;
+using Yeti.TimeStamping.Logging;
 
 namespace Yeti.TimeStamping.ClockMonitor;
 
@@ -17,6 +19,8 @@ internal static class Program
         builder.Configuration.SetBasePath(AppContext.BaseDirectory)
             .AddJsonFile("appsettings.json", optional: false, reloadOnChange: false);
         builder.Services.AddWindowsService(options => options.ServiceName = "Yeti.TimeStamping.ClockMonitor");
+        builder.Logging.AddYetiServiceLogging(builder.Configuration, "Yeti.TimeStamping.ClockMonitor",
+            WindowsServiceHelpers.IsWindowsService());
         builder.Services.AddOptions<ClockMonitorOptions>().BindConfiguration(ClockMonitorOptions.Section)
             .Validate(ClockMonitorOptions.IsValid,
                 "Configure trusted NTP/NTS sources, a feasible quorum, an absolute local attestation path and valid monitoring thresholds.")

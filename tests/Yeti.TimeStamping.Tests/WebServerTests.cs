@@ -56,7 +56,7 @@ public sealed class WebServerTests
         var legacyPort = FreePort();
         while (legacyPort == port)
             legacyPort = FreePort();
-        var settings = new WebServerOptions { Protocol = protocol, Port = port };
+        var settings = new WebServerOptions { Protocol = protocol, Port = port, ListenAddress = "127.0.0.1" };
         CngKey? persistedKey = null;
         if (OperatingSystem.IsWindows() && protocol == "https")
             persistedKey = CngKey.Create(CngAlgorithm.Rsa, $"Yeti.TimeStamping.Tls.Tests.{Guid.NewGuid():N}",
@@ -82,6 +82,7 @@ public sealed class WebServerTests
             {
                 using var handler = new HttpClientHandler
                 {
+                    UseProxy = false,
                     ServerCertificateCustomValidationCallback = (_, remote, _, _) =>
                         remote is not null && certificate is not null && remote.RawData.SequenceEqual(certificate.RawData)
                 };
@@ -102,6 +103,27 @@ public sealed class WebServerTests
                 persistedKey?.Dispose();
             }
         }
+    }
+
+    [Fact]
+    public async Task DefaultListenerAcceptsIpv4AndAvailableIpv6()
+    {
+        var settings = new WebServerOptions { Protocol = "http", Port = FreePort() };
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.ConfigureKestrel(options => settings.ConfigureEndpoints(options, null));
+        await using var app = builder.Build();
+        app.MapGet("/health/live", () => "alive");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await app.StartAsync(timeout.Token);
+        try
+        {
+            using var handler = new HttpClientHandler { UseProxy = false };
+            using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(5) };
+            Assert.Equal("alive", await client.GetStringAsync($"http://127.0.0.1:{settings.Port}/health/live", timeout.Token));
+            if (Socket.OSSupportsIPv6)
+                Assert.Equal("alive", await client.GetStringAsync($"http://[::1]:{settings.Port}/health/live", timeout.Token));
+        }
+        finally { await app.StopAsync(timeout.Token); }
     }
 
     private static X509Certificate2 TlsCertificate(DateTimeOffset before, DateTimeOffset after, CngKey? persistedKey = null)

@@ -68,6 +68,31 @@ public sealed class ClientRequestProtectionTests
         Assert.True(protection.TryEnter(extra).Allowed);
     }
 
+    [Fact]
+    public void Ipv6ClientsShareTheirSlash64Cooldown()
+    {
+        var protection = new ClientRequestProtection(Options.Create(new TsaOptions()), new ManualTimeProvider());
+        Assert.True(protection.TryEnter(IPAddress.Parse("2001:db8:1:2::1")).Allowed);
+        Assert.False(protection.TryEnter(IPAddress.Parse("2001:db8:1:2:ffff::9")).Allowed);
+        Assert.True(protection.TryEnter(IPAddress.Parse("2001:db8:1:3::1")).Allowed);
+    }
+
+    [Fact]
+    public void FullTableEvictsTheOldestCooldownInsteadOfRejectingNewClients()
+    {
+        var time = new ManualTimeProvider();
+        var protection = new ClientRequestProtection(Options.Create(new TsaOptions()), time);
+        for (var index = 0; index < 10000; index++)
+        {
+            var address = new IPAddress(new byte[] { 192, 0, (byte)(index >> 8), (byte)index });
+            Assert.True(protection.TryEnter(address).Allowed);
+            protection.Complete(address);
+            time.Advance(TimeSpan.FromMilliseconds(1));
+        }
+        Assert.True(protection.TryEnter(IPAddress.Parse("198.51.100.1")).Allowed);
+        Assert.True(protection.TryEnter(IPAddress.Parse("192.0.0.0")).Allowed);
+    }
+
     private sealed class ManualTimeProvider : TimeProvider
     {
         private long timestamp;

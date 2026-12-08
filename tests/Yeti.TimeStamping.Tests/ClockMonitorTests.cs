@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using System.Text.Json;
@@ -100,13 +101,44 @@ public sealed class ClockMonitorTests
     }
 
     [Fact]
-    public async Task ProbeMeasuresAgainstConfiguredUdpEndpoint()
+    public void RejectedMeasurementReportsValuesAndConfiguredLimitsIndependentlyOfCulture()
+    {
+        var originalCulture = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("de-DE");
+            var measurement = new ClockMeasurement(DateTimeOffset.UtcNow, -700.25, 90.75, 80.125);
+            var options = new ClockMonitorOptions
+            {
+                MaximumClockOffsetMilliseconds = 750.25,
+                MaximumRoundTripMilliseconds = 90.5,
+                MaximumRootDistanceMilliseconds = 80
+            };
+
+            var failure = Assert.Throws<ClockMeasurementException>(() =>
+                NtpProtocol.ValidateMeasurement(measurement, options));
+
+            Assert.Contains("Offset: -700.25 ms.", failure.Message);
+            Assert.Contains("Round trip: 90.75 ms (maximum 90.5 ms).", failure.Message);
+            Assert.Contains("Root distance: 80.125 ms (maximum 80 ms).", failure.Message);
+            Assert.Contains("Absolute offset + root distance: 780.375 ms (maximum 750.25 ms).", failure.Message);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = originalCulture;
+        }
+    }
+
+    [Theory]
+    [InlineData("127.0.0.1")]
+    [InlineData("::ffff:127.0.0.1")]
+    public async Task ProbeMeasuresAgainstConfiguredUdpEndpoint(string serverAddress)
     {
         using var server = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         var options = Options.Create(new ClockMonitorOptions
         {
-            NtpServer = "127.0.0.1",
+            NtpServer = serverAddress,
             NtpPort = ((IPEndPoint)server.Client.LocalEndPoint!).Port,
             MaximumRoundTripMilliseconds = 1000,
             MaximumRootDistanceMilliseconds = 1000

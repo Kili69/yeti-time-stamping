@@ -62,15 +62,16 @@ repository.
 ### Server
 
 Edit the server's [appsettings.json](src/Yeti.TimeStamping.Server/appsettings.json)
-before starting it. The checked-in certificate thumbprint and policy OID are not
-credentials or a usable signing setup for another machine: use your own test
-certificate and an appropriate operator-controlled policy OID.
+before starting it. The TSA thumbprint is empty and the store is `LocalMachine\My`:
+use your own test certificate and an appropriate operator-controlled policy OID.
 
 ```powershell
 dotnet run --project src\Yeti.TimeStamping.Server --configuration Release --no-build --launch-profile https
 ```
 
-The template listener is `https://localhost:7102/`. HTTPS requires a suitable
+The template listener accepts all available IPv4/IPv6 addresses on port 7102.
+Restrict `WebServer.ListenAddress` to `127.0.0.1` for local-only development.
+HTTPS requires a suitable
 certificate with an accessible private key in `LocalMachine\My`. The .NET
 development certificate is not selected automatically.
 
@@ -127,6 +128,40 @@ W32Time. Do not replace real measurements with a timer-generated attestation.
 Only one monitor may own an attestation path; do not delete its `.lock` file
 while it is running.
 
+### Diagnosing clock measurement failures
+
+The installer's 60-second attestation timeout does not identify the failed
+measurement check. Inspect the monitor's configured file log (by default
+`%ProgramData%\yeti-time-stamping\Logs\ClockMonitor\clock-monitor.log`) or its
+Application events. Rejected measurements report the signed host offset,
+round trip, root distance and `absolute offset + root distance`, together with
+the configured limits in milliseconds. Responses rejected here prove that the
+source answered; they are not DNS or UDP timeouts. Do not relax the limits
+without investigating host synchronization and network latency.
+
+On the affected Windows host, inspect the existing time configuration and sample
+the selected source without changing domain time policy:
+
+```powershell
+w32tm /query /status
+w32tm /query /source
+w32tm /stripchart /computer:ptbtime1.ptb.de /dataonly /samples:5
+```
+
+`w32tm /stripchart` measures an offset but does not reproduce the monitor's full
+uncertainty validation. The monitor never synchronizes the host clock.
+NTS source entries require actual NTS-KE endpoints; an NTP hostname alone does
+not imply NTS support.
+
+A failed new installation retains program, configuration, data and log files
+after rolling back service registrations. A new attempt rejects those existing
+target directories before starting the monitor; changed source answers in that
+attempt do not produce new measurements. Compare log timestamps before drawing
+conclusions. Preserve the logs, check any reported rollback failures, then
+explicitly clean up the failed installation using the documented
+[uninstall procedure](README.md#uninstall), or choose new non-overlapping
+installation and data directories.
+
 ## Configuration contract
 
 Both entry points deliberately clear the default application configuration
@@ -148,6 +183,51 @@ Consider upgrades explicitly: the installer update path preserves existing JSON
 files rather than merging new defaults. Document required migrations in the
 changelog; do not silently change a configuration contract.
 
+## Service logging
+
+Both entry points use [ServiceLogging](src/Yeti.TimeStamping.Logging/ServiceLogging.cs).
+It configures the Windows Application provider with the service name and
+Information-through-Critical filtering only when running as a Windows service.
+The file provider receives Debug-through-Critical, independently of the global
+Information default and ASP.NET Core category filtering. Existing console logging
+is retained. See [Logging](README.md#logging) for paths and operator configuration.
+
+[RollingFileLoggerProvider](src/Yeti.TimeStamping.Logging/RollingFileLoggerProvider.cs)
+owns one read/write stream per service, excludes other writers using Windows
+file-sharing rules and serializes
+formatting writes/rotation. Entries use UTF-8 without a BOM and are flushed after
+each write. A complete copy to `.save` must succeed before the current file is
+truncated. Size checks use encoded bytes, not character counts; oversized entries
+are split at UTF-8 boundaries. Pre-existing oversized files are archived at
+startup before new writes. File-open, write and rotation failures propagate;
+late messages after provider disposal are ignored like normal host-shutdown logging.
+Readers must share write access while the service is running, for example
+PowerShell `Get-Content -Wait`.
+
+The installer validates dedicated, separate local log directories outside the
+program/package trees and not equal to or above the attestation directory.
+Each log directory grants Modify to its own service SID only, plus SYSTEM/Admin
+management rights. Newly created intermediate directories grant both services
+read/traverse access; existing ancestor ACLs and attestation ACLs are unchanged.
+Manual path changes require equivalent directory provisioning.
+
+Console development also enables files. Use separate writable development paths
+in both JSON files instead of production ProgramData logs. HTTP test factories
+use unique temporary directories, remove them after host shutdown, and never write
+real Windows events. Event-log filter tests intercept the provider before any OS write.
+
+## Public status page
+
+The anonymous home page shows Yeti branding, the loaded server assembly's product version, process-local counters and public TSA certificate facts:
+subject, issuer, serial number, SHA-1 thumbprint, SHA-256 fingerprint, UTC validity and RSA key size.
+It does not reveal the private key's storage/protection details.
+The configured policy OID is displayed without making an unverified compliance claim.
+
+The highest-priority accepted `Accept-Language` selects German for `de` and German regional variants; otherwise English, including absent/invalid headers.
+Quality weights are honored and `q=0` is ignored.
+Cookies and query parameters do not override language.
+Labels/example placeholders are localized; certificate data, OID, UTC format and version are unchanged.
+
 ## Tests and platform boundaries
 
 The [test project](tests/Yeti.TimeStamping.Tests/Yeti.TimeStamping.Tests.csproj) uses xUnit,
@@ -159,22 +239,55 @@ ASP.NET Core's `WebApplicationFactory` and local test doubles. See the
   encoding, rejection bits and tampered data.
 - HTTP tests replace the signer and clock through dependency injection.
   Their test-only client-IP header is not a production forwarded-header feature.
+- Logging tests exercise provider filtering, exact byte limits, overwritten
+  backups, oversized UTF-8 entries, concurrent writes and visible I/O failures.
 - Clock tests use controlled time providers and local network peers. Keep
   timeout, clock-jump, quorum ambiguity and attestation invalidation cases
   deterministic; do not depend on public time servers for regression tests.
 - NTS tests cover packet authentication, key exchange, cookies, replay rejection
-  and cryptographic vectors.
+  and cryptographic vectors. Include NTS-KE replies without a negotiated server
+  name: their fallback TCP peer can be IPv4-mapped IPv6. Normalize mapped IPv4
+  before choosing the UDP socket family, without changing native IPv6 or the
+  authenticated-response endpoint check.
 - Windows-only tests exercise actual certificate-store signing. Use isolated
   test stores and keys and preserve cleanup. Windows HTTPS integration tests use
   uniquely named CNG keys and delete them after host shutdown; retain that key
   lifecycle.
 - Installer tests are launched through both supported PowerShell hosts on
   Windows. The companion script uses its own assertions, not Pester. It can also
-  be run directly:
+  be run directly. It mocks service/firewall/event-source changes, exercises
+  description/firewall rollback and uninstall path guards/confirmation/WhatIf,
+  and verifies key-file retention and removal of only server-SID grants:
 
 ```powershell
 pwsh -NoProfile -NonInteractive -File .\tests\Yeti.TimeStamping.Tests\Install-YetiTsa.Tests.ps1
 ```
+
+Installer help and prompts are English. TSA selection first checks the certificate
+profile, then uses a machine-context `X509Chain` with timestamping application
+policy, no ignored errors, online revocation excluding the root and a five-second
+URL retrieval timeout per request. Untrusted candidates are warned about and
+excluded before expiry ordering selects the winner; explicit thumbprints do not
+bypass trust. TLS selection remains separate and its local startup probe pins
+the selected certificate rather than proving client trust.
+Interactive certificate prompts retry invalid or empty input with a warning.
+TLS list selection accepts only a displayed number, or `Q` to cancel; certificate
+confirmation accepts `Y`/`Yes` or `N`/`No`, ignoring case and surrounding whitespace.
+Invalid input never silently selects a certificate. Noninteractive selection and
+explicit-thumbprint validation remain unchanged.
+The installer parameter `-TsaCertificateThumbprint` selects the signing certificate;
+`-CertificateThumbprint` and `-Thumbprint` remain compatibility aliases. The JSON
+setting remains `Timestamping:CertificateThumbprint`, separate from
+`WebServer:CertificateThumbprint` for TLS.
+Regression fixtures mock successful trust decisions without installing test roots;
+the real chain helper must reject a generated untrusted self-signed TSA certificate.
+Private-key ACL discovery distinguishes the key's storage provider from its .NET
+wrapper: `GetRSAPrivateKey` can return `RSACng` for a legacy Microsoft software CSP,
+including RSA SChannel. The installer reads that existing CSP container's metadata
+to locate `Crypto\RSA\MachineKeys`, rather than treating it as a CNG `Crypto\Keys`
+file. Machine scope remains mandatory and hardware/provider restrictions remain.
+The regression uses an isolated named user CSP key, verifies the adapter resolves
+its real container and still rejects it for service use, then deletes the test key.
 
 Run the smallest relevant test selection during implementation, for example:
 
@@ -226,6 +339,90 @@ Keep certificate facts, policy OID, UTC formatting and assembly-derived product
 version unchanged by localization. Do not expose private-key storage or protection
 details on the public page. Static assets must remain compatible with the
 content-security policy configured in the server entry point.
+
+## Update
+
+The README header badge shows the **version format**, not a published release:
+`<major>.<yyyyMMdd><counter>`; the shared major is currently `1`, counters are independent for each component and reset daily in UTC (`01`-`99`).
+Non-`main` branches append a branch suffix. This is not Semantic Versioning.
+See [changelog](changelog.md) for changes and [Versioning and CI](#versioning-and-ci) for build/release details.
+
+> [!CAUTION]
+> Automatic updates support only `Yeti.TimeStamping.Server` and `Yeti.TimeStamping.ClockMonitor`.
+> Legacy `TimeStamping.Server` / `TimeStamping.ClockMonitor` services are rejected before changes.
+> Plan a fresh installation with new service-SID permissions; do not delete certificates or private keys.
+
+1. Review release notes and prepare required configuration migrations; updates do not merge new JSON defaults.
+   The installed TSA certificate must now pass machine-chain and revocation checks
+   during installer preflight. Prepare verified machine CA trust and CRL/OCSP
+   connectivity before updating; no configuration flag bypasses this check.
+   For legacy installations, back up configuration, retire/remove old services, prepare new file/key permissions and deliberately remove obsolete SID grants.
+   JSON section names such as `Timestamping` and `ClockMonitor` remain unchanged.
+2. Extract the new package **outside both the installation and data directories**.
+3. Run its installer as administrator:
+
+   ```powershell
+   C:\Packages\yeti-time-stamping\Install-YetiTsa.ps1 -WhatIf -NonInteractive
+   C:\Packages\yeti-time-stamping\Install-YetiTsa.ps1 -NonInteractive
+   ```
+
+4. Verify real client requests and review logs. Archive/remove backups manually only after acceptance.
+
+When both services exist, the installer automatically discovers their common installation path, including custom paths.
+An explicit `-InstallDirectory` must match.
+Partial installations or unsupported accounts/states/paths fail without changes.
+Configuration-changing parameters such as `-PolicyOid`, `-Port` and `-DataDirectory` are rejected during updates; no new policy OID is required.
+
+Both `appsettings.json` files remain **byte-for-byte unchanged**, as do data location, service registrations/accounts and private-key ACLs.
+Service descriptions and the managed Windows Firewall rule are reconciled after
+successful startup verification. The inbound allow rule is restricted to the TSA
+executable/service and configured TCP port, on all profiles; updates reset its
+profile to all but preserve other existing restrictions such as remote addresses.
+Domain policy can override local rules. If reconciliation fails, its changes are
+rolled back before program/service-state rollback.
+The installer stages new programs before stopping server then monitor, backs up old directories as `Backup-<UTC-time>-<ID>`, and fully replaces both program directories.
+Before restarting, it provisions log directories/ACLs from the preserved JSON.
+Configurations without `Logging.File.Path` use the standard ProgramData paths,
+including older installations with a custom attestation directory. Add explicit
+paths to the deployed JSON before updating if different locations are required.
+New `AllowedHosts`, listener and certificate defaults are not merged into existing
+installations. Log directories created during an unsuccessful update remain for
+diagnosis; program rollback does not remove them.
+It starts monitor then server and requires a **new** valid attestation and a local listener/TSA-access check.
+Previously stopped services are temporarily started for verification and stopped again afterward; expect downtime.
+The local HTTPS check pins the selected certificate; it does not replace a client's DNS/trust-chain validation.
+
+On failure, the installer restores previous programs/service states and reports rollback failures.
+Backups and possibly failed programs remain for diagnosis/manual recovery.
+There is no automatic backup cleanup during updates.
+
+### Uninstall
+
+Run the installer as administrator with `-Uninstall -WhatIf` to inspect paths,
+then `-Uninstall` and type `YES` to delete, or use `-Uninstall -NonInteractive`.
+No package/runtime, policy OID, certificate validity/trust or network access is
+required. Installed JSON is required to discover the shared data path, separate
+log directories and certificate thumbprints. Uninstall accepts a remaining single
+service; with no services, an explicit `-InstallDirectory` is required. Other
+installation settings are rejected, preventing accidental path overrides.
+
+Uninstall stops server then monitor, removes the managed firewall rule and
+explicit server-SID key grants, removes the two event sources, deletes services
+in dependency order and waits for their registrations to disappear. Service
+controller handles are disposed after stopping. If deletion is pending, close
+`services.msc` and retry; errors remain terminating and no success is reported.
+The SID is derived from the Windows service-name hash so grants can also be
+removed after a service has already been deleted.
+
+It deletes dedicated log/data directories and finally the installation directory,
+including configuration and all `Backup-*` contents. Before deletion it rejects
+protected system/user roots, repositories, junctions and symlinks. Certificates,
+private keys, unrelated key ACL entries, the source package and existing
+Application event log entries are retained. Missing certificates/linked keys
+produce a warning about grants that cannot be cleaned automatically. Expired
+certificates remain usable for locating key files without chain checks.
+Uninstall is destructive, not transactional: review remaining paths on failure;
+retry requires the original configuration to still be available.
 
 ## Versioning and CI
 
@@ -291,6 +488,7 @@ dotnet publish src\Yeti.TimeStamping.Server --configuration Release --runtime wi
 dotnet publish src\Yeti.TimeStamping.ClockMonitor --configuration Release --runtime win-x64 --self-contained true --output C:\Packages\yeti-time-stamping\ClockMonitor
 Copy-Item tools\Install-YetiTsa.ps1 C:\Packages\yeti-time-stamping\Install-YetiTsa.ps1
 Copy-Item README.md C:\Packages\yeti-time-stamping\README.md
+Copy-Item LICENSE C:\Packages\yeti-time-stamping\LICENSE
 ```
 
 Use `win-arm64` for ARM64. These RID-specific publish commands build new outputs;
@@ -301,7 +499,7 @@ through republishing.
 
 The [packaging helper](tools/New-YetiTsaPackage.ps1) automates self-contained
 Windows x64/ARM64 publishing and ZIP creation. It requires Windows and a new output
-directory, and includes the installer and README:
+directory, and includes the installer, README and [Apache License 2.0](LICENSE):
 
 ```powershell
 .\tools\New-YetiTsaPackage.ps1
@@ -321,6 +519,9 @@ Packaging does not generate production certificates, configure trust or install
 services. Follow the [installation instructions](README.md#beide-windows-dienste-automatisch-installieren-oder-aktualisieren)
 on a suitable test host. Exercise both fresh installation and upgrades when
 changing deployment behavior; review rollback and preserved configuration.
+
+Build and publish outputs include `LICENSE`. Keep it with redistributed binaries;
+third-party components retain their own licenses and notices.
 
 ## Contribution checklist
 

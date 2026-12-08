@@ -3,10 +3,10 @@ using System.Security.Cryptography.X509Certificates;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Localization;
-using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Hosting.WindowsServices;
 using Microsoft.Extensions.Options;
 using Microsoft.Net.Http.Headers;
+using Yeti.TimeStamping.Logging;
 using Yeti.TimeStamping.Server;
 
 var builder = WebApplication.CreateBuilder(new WebApplicationOptions
@@ -18,20 +18,22 @@ builder.Configuration.Sources.Clear();
 builder.Configuration.SetBasePath(builder.Environment.ContentRootPath)
     .AddJsonFile("appsettings.json", optional: false, reloadOnChange: false);
 builder.Services.AddWindowsService(options => options.ServiceName = "Yeti.TimeStamping.Server");
+builder.Logging.AddYetiServiceLogging(builder.Configuration, "Yeti.TimeStamping.Server",
+    WindowsServiceHelpers.IsWindowsService());
 X509Certificate2? tlsCertificate = null;
 builder.Services.AddOptions<WebServerOptions>().BindConfiguration(WebServerOptions.Section)
-    .Validate(WebServerOptions.IsValid, "Configure WebServer.Protocol (https/http), a valid IP address, port and optional TLS thumbprint.")
+    .Validate(WebServerOptions.IsValid, "Configure WebServer.Protocol (https/http), an IP address or *, port and optional TLS thumbprint.")
     .ValidateOnStart();
 builder.Services.AddOptions<TsaOptions>().BindConfiguration(TsaOptions.Section)
     .Validate(options => options.RequestsPerMinute > 0 &&
         options.ClockAttestationMaxAgeSeconds is > 0 and <= 3600 &&
         options.MaximumClockOffsetMilliseconds is >= 0 and <= 60000,
-        "Invalid rate limit or clock thresholds.").ValidateOnStart();
-builder.Services.AddOptions<TsaOptions>()
+        "Invalid rate limit or clock thresholds.")
     .Validate(options => options.ClientRequestIntervalSeconds is >= 1 and <= 3600 &&
         options.BannedIpAddressesOrRanges is not null &&
         options.BannedIpAddressesOrRanges.All(ClientRequestProtection.IpBan.IsValid),
-        "Configure a client interval between 1 and 3600 seconds and valid IP addresses or canonical CIDR bans.");
+        "Configure a client interval between 1 and 3600 seconds and valid IP addresses or canonical CIDR bans.")
+    .ValidateOnStart();
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<ITimestampSigner, CertificateStoreTimestampSigner>();
 builder.Services.AddSingleton<ITimestampClock, AttestedClock>();
@@ -63,18 +65,13 @@ builder.Services.Configure<RequestLocalizationOptions>(options =>
         return Task.FromResult<ProviderCultureResult?>(new ProviderCultureResult(language));
     })];
 });
-builder.Services.AddRateLimiter(options =>
+builder.Services.AddSingleton(services => new FixedWindowRateLimiter(new FixedWindowRateLimiterOptions
 {
-    var rateLimit = builder.Configuration.GetValue<int?>("Timestamping:RequestsPerMinute") ?? 60;
-    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-    options.AddFixedWindowLimiter("timestamps", limiter =>
-    {
-        limiter.PermitLimit = rateLimit;
-        limiter.Window = TimeSpan.FromMinutes(1);
-        limiter.QueueLimit = 0;
-        limiter.AutoReplenishment = true;
-    });
-});
+    PermitLimit = services.GetRequiredService<IOptions<TsaOptions>>().Value.RequestsPerMinute,
+    Window = TimeSpan.FromMinutes(1),
+    QueueLimit = 0,
+    AutoReplenishment = true
+}));
 builder.WebHost.ConfigureKestrel(options =>
 {
     options.Limits.MaxRequestBodySize = TsaOptions.MaximumRequestBytes;
@@ -145,10 +142,9 @@ app.Use(async (context, next) =>
     }
 });
 app.UseStaticFiles();
-app.UseRateLimiter();
 app.MapGet("/health/live", () => Results.Ok(new { status = "alive" })).AllowAnonymous();
 app.MapPost("/tsa", async (HttpContext context, TimestampAuthority authority,
-    ServiceCounters counters, ILogger<Program> logger) =>
+    FixedWindowRateLimiter signingLimiter, ServiceCounters counters, ILogger<Program> logger) =>
 {
     if (!string.Equals(context.Request.ContentType?.Split(';')[0].Trim(),
         "application/timestamp-query", StringComparison.OrdinalIgnoreCase))
@@ -169,9 +165,19 @@ app.MapPost("/tsa", async (HttpContext context, TimestampAuthority authority,
                 return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
             await buffer.WriteAsync(chunk.AsMemory(0, read), context.RequestAborted);
         }
-        var response = await authority.RespondAsync(buffer.ToArray(), context.RequestAborted);
+        // The global permit is taken only after the request is validated, so malformed requests cannot exhaust signing capacity.
+        var response = await authority.RespondAsync(buffer.ToArray(), context.RequestAborted, () =>
+        {
+            using var lease = signingLimiter.AttemptAcquire();
+            return lease.IsAcquired;
+        });
         counters.RecordIssued();
+        logger.LogDebug("Timestamp response issued.");
         return Results.Bytes(response, "application/timestamp-reply");
+    }
+    catch (SigningCapacityExceededException)
+    {
+        return Results.StatusCode(StatusCodes.Status429TooManyRequests);
     }
     catch (TimestampRejectedException exception)
     {
@@ -193,7 +199,7 @@ app.MapPost("/tsa", async (HttpContext context, TimestampAuthority authority,
         return Results.Bytes(TimestampAuthority.Reject(25, "Timestamp signing is unavailable."),
             "application/timestamp-reply");
     }
-}).AllowAnonymous().RequireRateLimiting("timestamps");
+}).AllowAnonymous();
 app.MapRazorPages();
 app.Run();
 

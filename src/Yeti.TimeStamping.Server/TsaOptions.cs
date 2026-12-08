@@ -22,3 +22,5 @@ public sealed class TimestampRejectedException(int failureBit, string message) :
 {
     public int FailureBit { get; } = failureBit;
 }
+
+public sealed class SigningCapacityExceededException() : Exception("The global signing capacity is exhausted.");
