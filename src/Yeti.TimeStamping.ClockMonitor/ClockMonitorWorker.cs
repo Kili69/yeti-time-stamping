@@ -9,12 +9,20 @@ public sealed class ClockMonitorWorker(INtpClockProbe probe, AttestationWriter w
     IOptions<ClockMonitorOptions> options, TimeProvider timeProvider,
     ILogger<ClockMonitorWorker> logger) : BackgroundService
 {
+    private const double WarningThresholdMilliseconds = 100;
+    private bool? attestationAvailable;
+    private bool offsetWarning;
+    private bool roundTripWarning;
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         using var ownership = writer.AcquireOwnership();
         try
         {
             InvalidateAttestation();
+            logger.LogInformation(ClockMonitorEventIds.MonitorStarted,
+                "Clock monitor started. Attestation interval: {IntervalSeconds} seconds.",
+                options.Value.IntervalSeconds);
             while (!stoppingToken.IsCancellationRequested)
             {
                 await CheckOnceAsync(stoppingToken);
@@ -27,6 +35,7 @@ public sealed class ClockMonitorWorker(INtpClockProbe probe, AttestationWriter w
         finally
         {
             InvalidateAttestation();
+            logger.LogInformation(ClockMonitorEventIds.MonitorStopped, "Clock monitor stopped.");
         }
     }
 
@@ -34,11 +43,34 @@ public sealed class ClockMonitorWorker(INtpClockProbe probe, AttestationWriter w
     {
         try
         {
-            logger.LogDebug("Starting clock measurement.");
+            logger.LogDebug(ClockMonitorEventIds.MeasurementStarted, "Starting clock measurement.");
             var measurement = await probe.MeasureAsync(cancellationToken);
             NtpProtocol.ValidateMeasurement(measurement, options.Value);
             await writer.WriteAsync(measurement, cancellationToken);
-            logger.LogInformation(
+            if (attestationAvailable is not true)
+                logger.LogInformation(ClockMonitorEventIds.ClockAvailable, "Clock attestation is available.");
+            attestationAvailable = true;
+            var exceedsOffset = Math.Abs(measurement.OffsetMilliseconds) > WarningThresholdMilliseconds;
+            var exceedsRoundTrip = measurement.RoundTripMilliseconds > WarningThresholdMilliseconds;
+            if (exceedsOffset && !offsetWarning)
+                logger.LogWarning(ClockMonitorEventIds.OffsetWarning,
+                    "Clock offset {OffsetMilliseconds} ms exceeds the {WarningThresholdMilliseconds} ms warning threshold; the measurement remains within configured acceptance limits.",
+                    measurement.OffsetMilliseconds, WarningThresholdMilliseconds);
+            if (!exceedsOffset && offsetWarning)
+                logger.LogInformation(ClockMonitorEventIds.OffsetRecovered,
+                    "Clock offset {OffsetMilliseconds} ms is back within the {WarningThresholdMilliseconds} ms warning threshold.",
+                    measurement.OffsetMilliseconds, WarningThresholdMilliseconds);
+            if (exceedsRoundTrip && !roundTripWarning)
+                logger.LogWarning(ClockMonitorEventIds.RoundTripWarning,
+                    "Clock round trip {RoundTripMilliseconds} ms exceeds the {WarningThresholdMilliseconds} ms warning threshold; the measurement remains within configured acceptance limits.",
+                    measurement.RoundTripMilliseconds, WarningThresholdMilliseconds);
+            if (!exceedsRoundTrip && roundTripWarning)
+                logger.LogInformation(ClockMonitorEventIds.RoundTripRecovered,
+                    "Clock round trip {RoundTripMilliseconds} ms is back within the {WarningThresholdMilliseconds} ms warning threshold.",
+                    measurement.RoundTripMilliseconds, WarningThresholdMilliseconds);
+            offsetWarning = exceedsOffset;
+            roundTripWarning = exceedsRoundTrip;
+            logger.LogDebug(ClockMonitorEventIds.MeasurementAccepted,
                 "Clock attested: offset {OffsetMilliseconds} ms, round trip {RoundTripMilliseconds} ms, root distance {RootDistanceMilliseconds} ms.",
                 measurement.OffsetMilliseconds, measurement.RoundTripMilliseconds, measurement.RootDistanceMilliseconds);
             return true;
@@ -46,7 +78,10 @@ public sealed class ClockMonitorWorker(INtpClockProbe probe, AttestationWriter w
         catch (Exception exception) when (exception is ClockMeasurementException or SocketException
             or TimeoutException or IOException or UnauthorizedAccessException)
         {
-            logger.LogError(exception, "Clock check failed. Timestamp issuance is blocked until a successful measurement.");
+            logger.Log(attestationAvailable is false ? LogLevel.Debug : LogLevel.Error,
+                ClockMonitorEventIds.ClockUnavailable, exception,
+                "Clock check failed. Timestamp issuance is blocked until a successful measurement.");
+            attestationAvailable = false;
             InvalidateAttestation();
             return false;
         }
@@ -57,11 +92,12 @@ public sealed class ClockMonitorWorker(INtpClockProbe probe, AttestationWriter w
         try
         {
             writer.Invalidate();
-            logger.LogDebug("Clock attestation invalidated.");
+            logger.LogDebug(ClockMonitorEventIds.AttestationInvalidated, "Clock attestation invalidated.");
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            logger.LogCritical(exception, "Cannot remove the clock attestation. The monitor cannot safely continue.");
+            logger.LogCritical(ClockMonitorEventIds.InvalidationFailed, exception,
+                "Cannot remove the clock attestation. The monitor cannot safely continue.");
             throw;
         }
     }

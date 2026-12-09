@@ -28,7 +28,7 @@ public sealed class AttestedClock(IOptions<TsaOptions> options, TimeProvider tim
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
         {
-            logger.LogError(exception, "Clock attestation could not be read.");
+            logger.LogError(ServerEventIds.AttestationReadFailed, exception, "Clock attestation could not be read.");
             throw new TimestampRejectedException(14, "Clock attestation is unavailable.");
         }
         var now = timeProvider.GetUtcNow();

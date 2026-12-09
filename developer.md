@@ -111,7 +111,9 @@ not signing readiness. There are no `/Admin`, `/login` or `/denied` routes.
    [clock-monitor configuration](README.md#clock-monitor-konfigurieren). For
    multiple parallel sources, the server's maximum attestation age must cover at
    least `IntervalSeconds + 2 * TimeoutSeconds`; a single source needs
-   `IntervalSeconds + TimeoutSeconds`.
+   `IntervalSeconds + TimeoutSeconds`. The default pause is 60 seconds
+   (configurable from 5 to 1800); the default server maximum age is 90 seconds.
+   Existing installed values are preserved on updates.
 5. Run the monitor in a second terminal:
 
 ```powershell
@@ -119,8 +121,9 @@ dotnet run --project src\Yeti.TimeStamping.ClockMonitor --configuration Release
 ```
 
 This builds the worker and copies its source JSON into the output directory.
-Unlike the server's ordinary console run, the monitor always loads configuration
-beside its executable. After changing source JSON, build again before using
+Without an installed configuration locator, console development loads the server's
+content-root JSON and the monitor's executable-directory JSON.
+After changing source JSON, build again before using
 `--no-build`. Restart either process after changing its effective configuration.
 
 The monitor measures the host clock; it does not set the clock or configure
@@ -130,8 +133,17 @@ while it is running.
 
 ### Diagnosing clock measurement failures
 
-The installer's 60-second attestation timeout does not identify the failed
-measurement check. Inspect the monitor's configured file log (by default
+New installations run `Yeti.TimeStamping.ClockMonitor.exe --check-sources`
+against the installed configuration before starting the services. This diagnostic
+mode validates NTP replies and authenticated NTS exchanges without enforcing
+measurement limits, reports results as JSON and never writes an attestation or
+starts a service. Network timeouts and NTS certificate/authentication checks remain
+enabled. Sources that fail or exceed runtime limits produce installer warnings;
+both services remain installed, while issuance remains blocked until normal
+monitor checks succeed. Update/rollback startup still requires a fresh attestation
+within 60 seconds.
+
+Inspect the monitor's configured file log (by default
 `%ProgramData%\yeti-time-stamping\Logs\ClockMonitor\clock-monitor.log`) or its
 Application events. Rejected measurements report the signed host offset,
 round trip, root distance and `absolute offset + root distance`, together with
@@ -167,9 +179,23 @@ installation and data directories.
 Both entry points deliberately clear the default application configuration
 providers and require one `appsettings.json`, with reload disabled:
 
-- The server uses its content root; as a Windows service this is the executable
-  directory.
-- The monitor always uses `AppContext.BaseDirectory`.
+- Installed services and console/diagnostic runs of installed binaries use
+  [ServiceConfiguration](src/Yeti.TimeStamping.Logging/ServiceConfiguration.cs).
+  It reads the protected `configuration-directory.txt` in the common installation
+  root and selects `<configuration-directory>\<component>\appsettings.json`.
+  The default directory is `%ProgramData%\yeti-time-stamping\Config`; the locator
+  preserves custom `-DataDirectory` installations without environment overrides.
+- Without a locator, Windows services fail explicitly. Console development falls
+  back only when the locator is absent: the server uses its content root and
+  the monitor uses `AppContext.BaseDirectory`. Invalid/unreadable locators and
+  missing installed JSON never fall back to package defaults.
+- Program/content roots still contain binaries and web assets, not active installed
+  JSON. Package/source JSON files are templates; the installer does not leave
+  duplicate templates beside installed executables.
+- The configuration root and each component directory have protected ACLs.
+  SYSTEM/administrators retain FullControl. Both service SIDs can traverse the root,
+  but each component directory grants only its own service SID ReadAndExecute.
+  No service inherits the monitor's writable attestation-directory rights there.
 - Environment variables, command-line values, User Secrets and
   `appsettings.*.json` do not override application values. The existing
   [appsettings.Development.json](src/Yeti.TimeStamping.Server/appsettings.Development.json)
@@ -188,9 +214,42 @@ changelog; do not silently change a configuration contract.
 Both entry points use [ServiceLogging](src/Yeti.TimeStamping.Logging/ServiceLogging.cs).
 It configures the Windows Application provider with the service name and
 Information-through-Critical filtering only when running as a Windows service.
+Framework (`Microsoft.*`/`System.*`) Information messages are excluded from
+Windows events for both services; their warnings/errors remain enabled.
 The file provider receives Debug-through-Critical, independently of the global
 Information default and ASP.NET Core category filtering. Existing console logging
 is retained. See [Logging](README.md#logging) for paths and operator configuration.
+The [compact event provider](src/Yeti.TimeStamping.Logging/CompactEventLogLoggerProvider.cs)
+replaces the framework Windows event provider while preserving the `EventLog`
+configuration alias, service source, numeric event IDs and severity. It writes
+only the formatted message and exception, without category/event-ID headers or
+HTTP tracing scopes. Oversized Windows messages are split without breaking UTF-16
+surrogate pairs; event-write failures propagate.
+
+Application-generated events have stable named IDs in
+[ClockMonitorEventIds](src/Yeti.TimeStamping.ClockMonitor/ClockMonitorEventIds.cs)
+and [ServerEventIds](src/Yeti.TimeStamping.Server/ServerEventIds.cs).
+The monitor logs availability, source failures/recovery and 100-ms threshold
+crossings only on transitions. Every successful measurement still writes a real
+attestation. Repeated failures remain visible at Debug and still invalidate the
+attestation on every attempt. Recovery resets event suppression; restarts reset
+all in-memory state. Do not suppress failed checks or retain an old attestation
+merely to reduce log volume.
+
+Debug-only event IDs are `1002` (measurement started), `1004` (accepted
+measurement values), `1201` (attestation invalidated), `1300` (source measurement)
+and `2002` (selected TLS certificate). Repeated `1200` (clock unavailable) and
+`1301` (source failed) entries also use Debug while the fault persists.
+The [operator reference](README.md#logging) lists Windows event IDs.
+Server event `2100` is emitted inside `TimestampAuthority.RespondAsync` only after
+successfully signing, validating and encoding a response; rejections and signing
+failures never emit it. It includes the validated hash algorithm, full message
+imprint in uppercase hexadecimal and the exact millisecond-normalized UTC time
+encoded in `TSTInfo`, not a second clock reading. RFC 3161 provides no filename.
+For Authenticode, the imprint hashes the signature value, not the complete file.
+It records timestamp issuance, not receipt by the client or client-side file signing.
+Server start/stop events use application lifetime callbacks, avoiding duplicate
+framework Information events with ID zero.
 
 [RollingFileLoggerProvider](src/Yeti.TimeStamping.Logging/RollingFileLoggerProvider.cs)
 owns one read/write stream per service, excludes other writers using Windows
@@ -222,6 +281,15 @@ The anonymous home page shows Yeti branding, the loaded server assembly's produc
 subject, issuer, serial number, SHA-1 thumbprint, SHA-256 fingerprint, UTC validity and RSA key size.
 It does not reveal the private key's storage/protection details.
 The configured policy OID is displayed without making an unverified compliance claim.
+`WebServer.PageTitle` supplies the HTML-encoded heading and browser title.
+`WebServer.BackgroundColor` (hex only, so it is safe to emit as CSS) is served through the
+generated `/theme.css`, which also selects a light or dark text palette by luminance; this
+keeps the CSP free of inline styles. `WebServer.BackgroundImagePath` and
+`WebServer.HeaderLogoPath` optionally select existing absolute local images.
+Only those files are served, at `/background-image` and `/header-logo`, never their directory
+or a client-selected path. The UTC/local clock panel is driven by `wwwroot/clock.js`
+(`script-src 'self'`; no inline scripts). Image origins remain self-only. Keep custom
+images in the protected server configuration directory so program updates leave them intact.
 
 The highest-priority accepted `Accept-Language` selects German for `de` and German regional variants; otherwise English, including absent/invalid headers.
 Quality weights are honored and `q=0` is ignored.
@@ -323,8 +391,11 @@ providers, trust chains, firewall rules and genuine time sources.
   only the server receives private-key access. Avoid broad LocalService grants.
 - Client identity is the direct peer IP, not arbitrary forwarded headers. Keep
   bans, global rate limiting and per-IP cooldowns distinct.
-- Do not log request bodies, document hashes, nonces, tokens or private key data.
-  Surface operational failures through the existing structured logging paths.
+- Do not log complete request bodies, filenames, nonces, tokens or private key
+  data. Successful issuance deliberately logs the validated message imprint,
+  algorithm and signed TSA time in event `2100` and the file log; keep the public
+  privacy notices consistent with this behavior. Surface operational failures
+  through the existing structured logging paths.
 
 ### Public-page changes
 
@@ -374,6 +445,14 @@ Partial installations or unsupported accounts/states/paths fail without changes.
 Configuration-changing parameters such as `-PolicyOid`, `-Port` and `-DataDirectory` are rejected during updates; no new policy OID is required.
 
 Both `appsettings.json` files remain **byte-for-byte unchanged**, as do data location, service registrations/accounts and private-key ACLs.
+An existing executable-directory configuration is copied once to `<data>\Config`,
+and its protected locator is created before starting the new programs.
+If that target already exists, preflight refuses migration rather than overwrite it.
+Already relocated configurations are never replaced with package defaults.
+Failed migration restores the original programs/configuration and removes only
+its newly created locator/configuration files; existing relocated JSON is untouched.
+Uninstall discovers relocated configurations through the locator, including custom
+paths and leftover installations with no registered services.
 Service descriptions and the managed Windows Firewall rule are reconciled after
 successful startup verification. The inbound allow rule is restricted to the TSA
 executable/service and configured TCP port, on all profiles; updates reset its
@@ -487,8 +566,8 @@ For a deployable Windows x64 package with bundled runtimes:
 dotnet publish src\Yeti.TimeStamping.Server --configuration Release --runtime win-x64 --self-contained true --output C:\Packages\yeti-time-stamping\Server
 dotnet publish src\Yeti.TimeStamping.ClockMonitor --configuration Release --runtime win-x64 --self-contained true --output C:\Packages\yeti-time-stamping\ClockMonitor
 Copy-Item tools\Install-YetiTsa.ps1 C:\Packages\yeti-time-stamping\Install-YetiTsa.ps1
-Copy-Item README.md C:\Packages\yeti-time-stamping\README.md
-Copy-Item LICENSE C:\Packages\yeti-time-stamping\LICENSE
+Copy-Item README.md, readme-de.md, README-TSA-CERTIFICATES.md, readme-tsa-certificates-de.md, LICENSE `
+    C:\Packages\yeti-time-stamping
 ```
 
 Use `win-arm64` for ARM64. These RID-specific publish commands build new outputs;
@@ -498,19 +577,29 @@ ASP.NET Core for the server. Self-contained packages need runtime security fixes
 through republishing.
 
 The [packaging helper](tools/New-YetiTsaPackage.ps1) automates self-contained
-Windows x64/ARM64 publishing and ZIP creation. It requires Windows and a new output
-directory, and includes the installer, README and [Apache License 2.0](LICENSE):
+Windows x64/ARM64 publishing and ZIP creation. It requires Windows and includes
+the installer, English/German READMEs and certificate guides, and
+[Apache License 2.0](LICENSE):
 
 ```powershell
 .\tools\New-YetiTsaPackage.ps1
 
-# Optionally select one architecture and a new output directory:
-.\tools\New-YetiTsaPackage.ps1 -Runtime win-x64 -OutputDirectory C:\Packages\yeti-time-stamping-Release
+# Optionally select one architecture:
+.\tools\New-YetiTsaPackage.ps1 -Runtime win-x64
 ```
 
-Without arguments it writes `yeti-time-stamping-win-x64.zip`, `yeti-time-stamping-win-arm64.zip` and
-matching unpacked directories under `artifacts\packages\<UTC-timestamp>`.
-Existing output directories are rejected. Each publish build uses the component
+Installation packages belong in the repository's `release` directory.
+Without arguments the helper writes `yeti-time-stamping-win-x64.zip` and
+`yeti-time-stamping-win-arm64.zip` directly there, without version numbers in
+the filenames. Component versions remain embedded in the binaries and are
+returned by the helper as `ServerVersion` and `ClockMonitorVersion`.
+Unpacked build intermediates use a unique temporary directory and are removed
+after packaging. Each ZIP is completed under a temporary filename in the output
+directory before atomically replacing its previous package. Older versioned ZIPs
+for that architecture are deleted only after the new package is in place.
+Packages for architectures not selected are left unchanged.
+An explicit `-OutputDirectory` can override the default
+for automation. Each publish build uses the component
 version generator; different architecture builds can therefore receive different
 local counters. Creating packages may need NuGet access for dependencies/runtime
 packs; installing the resulting self-contained packages needs no runtime download.

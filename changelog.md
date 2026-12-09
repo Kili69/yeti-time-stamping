@@ -14,8 +14,21 @@ When component versions differ, identify the affected component in each entry.
 
 ## [Unreleased]
 
+### Changed
+
+- Redesigned the public page: header bar with clock image and optional custom logo,
+  TSA description with RFC compliance statement, certificate, RFC 3161 interface,
+  policy and data protection, plus a UTC/browser-local clock at the right edge.
+  The default background is now a solid color.
+
 ### Added
 
+- `WebServer.BackgroundColor` and `WebServer.HeaderLogoPath` settings for the page
+  background color and the header logo.
+- Configurable public-page heading/browser title and an optional local background
+  image through `WebServer.PageTitle` and `WebServer.BackgroundImagePath`.
+  Existing defaults are retained; only the selected image is published, with no
+  external image origins or inline styles enabled.
 - Service descriptions and a managed inbound Windows Firewall rule for the TSA
   executable/service and configured TCP port on all profiles, including existing
   installation updates, with rollback on registration-setting failures.
@@ -61,6 +74,53 @@ When component versions differ, identify the affected component in each entry.
 
 ### Changed
 
+- Windows installation ZIPs now include both English and German READMEs and
+  TSA certificate guides.
+- Server event `2100` now includes the validated hash algorithm, full message
+  imprint and exact signed TSA UTC time. RFC 3161 does not supply filenames.
+  Windows event messages no longer repeat category, event-ID or HTTP tracing
+  scopes; event metadata and file-log diagnostics are retained. Privacy notices
+  now disclose successful-issuance hash logging.
+- Active installed JSON configuration now lives in the data directory under
+  `Config\Server` and `Config\ClockMonitor` (ProgramData by default). A protected
+  program-directory locator supports custom paths and leftover-file uninstall.
+  Administrators/SYSTEM can change configuration; each service only reads its
+  own JSON, without inheriting writable attestation-directory access. Updates
+  migrate the previous layout byte-for-byte, refuse existing migration targets
+  and roll back failed migrations. Missing installed configuration never falls
+  back to package defaults; source/console development remains supported.
+- Clock monitor Windows events now describe state changes instead of every
+  measurement: repeated source/check failures and routine measurements remain
+  in Debug file logs, while failures, recovery and 100-ms warning transitions
+  have stable event IDs. Server events use dedicated IDs for lifecycle,
+  warnings/errors and every successfully signed timestamp response; framework
+  Information events and TLS-selection details remain in file logs.
+- Default monitor interval is now 60 seconds and configurable from 5 to 1800
+  seconds; explicitly configured shorter intervals remain supported. Default
+  server attestation maximum age is 90 seconds to cover the longer interval and
+  measurement timeouts. Updates preserve installed JSON: adjust both interval
+  and server maximum age explicitly, then restart both services.
+- Installation package creation now defaults to fixed ZIP filenames without
+  version numbers directly in `release`. Successful builds atomically replace
+  the previous package and delete older versioned ZIPs for that architecture;
+  failed builds preserve the previous package. Temporary build files are removed
+  after packaging.
+- New installations validate NTP/NTS protocol responses without applying RTT,
+  offset or uncertainty limits. Source failures and out-of-limit measurements
+  produce actionable warnings instead of rolling back the services. Listener,
+  certificate and other installation failures remain fatal. Runtime attestation
+  limits and fail-closed issuance are unchanged; updates still require a fresh
+  acceptable attestation. The monitor's installation-only `--check-sources`
+  command reports JSON diagnostics without writing attestations.
+- New installations list `time.windows.com` first and `time.nist.gov` second as
+  their default NTP sources, and `time.cloudflare.com` first and `nts.netnod.se`
+  second as their default NTS sources. The legacy single-NTP default is
+  `time.windows.com`; parallel quorum checks and existing installation settings
+  are unchanged. Netnod's negotiated NTS UDP endpoint requires outbound port 4123.
+- Raised default clock-monitor round-trip and root-distance limits to 500 ms for
+  new installations. Successful measurements warn independently above 100 ms
+  absolute clock offset or round trip; the 500 ms combined offset/uncertainty
+  budget and explicitly configured limits in existing installations are unchanged.
 - Renamed the installer signing-certificate parameter to `-TsaCertificateThumbprint`
   to distinguish it from `-TlsCertificateThumbprint`. The previous
   `-CertificateThumbprint` and `-Thumbprint` names remain compatibility aliases;

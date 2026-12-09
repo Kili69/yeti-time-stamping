@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Security.Cryptography.Pkcs;
+using Microsoft.Extensions.Logging.Abstractions;
 using Yeti.TimeStamping.Server;
 
 namespace Yeti.TimeStamping.Tests;
@@ -17,7 +18,8 @@ public sealed class OpenSslInteroperabilityTests
     public async Task OpenSslVerifiesTimestampAndRejectsTamperedData(string algorithm, bool includeCertificate)
     {
         using var signer = new TestSigner();
-        var authority = new TimestampAuthority(signer, new TestClock(), TestSettings.Options);
+        var authority = new TimestampAuthority(signer, new TestClock(), TestSettings.Options,
+            NullLogger<TimestampAuthority>.Instance);
         var data = "OpenSSL interoperability test"u8.ToArray();
         var request = Rfc3161TimestampRequest.CreateFromData(data, new HashAlgorithmName(algorithm),
             nonce: RandomNumberGenerator.GetBytes(16), requestSignerCertificates: includeCertificate);

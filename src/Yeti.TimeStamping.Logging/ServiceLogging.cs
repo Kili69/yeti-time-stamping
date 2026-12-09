@@ -1,6 +1,8 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Configuration;
 using Microsoft.Extensions.Logging.EventLog;
 
 namespace Yeti.TimeStamping.Logging;
@@ -15,7 +17,14 @@ public static class ServiceLogging
         logging.AddFilter<RollingFileLoggerProvider>((_, level) => level is >= LogLevel.Debug and <= LogLevel.Critical);
         if (OperatingSystem.IsWindows())
         {
-            logging.AddEventLog(settings =>
+            foreach (var provider in logging.Services.Where(service =>
+                service.ServiceType == typeof(ILoggerProvider) &&
+                service.ImplementationType == typeof(EventLogLoggerProvider)).ToArray())
+                logging.Services.Remove(provider);
+            logging.Services.TryAddEnumerable(
+                ServiceDescriptor.Singleton<ILoggerProvider, CompactEventLogLoggerProvider>());
+            LoggerProviderOptions.RegisterProviderOptions<EventLogSettings, CompactEventLogLoggerProvider>(logging.Services);
+            logging.Services.Configure<EventLogSettings>(settings =>
             {
                 if (OperatingSystem.IsWindows())
                 {
@@ -23,8 +32,11 @@ public static class ServiceLogging
                     settings.SourceName = serviceName;
                 }
             });
-            logging.AddFilter<EventLogLoggerProvider>((_, level) =>
-                windowsService && level is >= LogLevel.Information and <= LogLevel.Critical);
+            logging.AddFilter<CompactEventLogLoggerProvider>((category, level) =>
+                windowsService && level is >= LogLevel.Information and <= LogLevel.Critical &&
+                (level >= LogLevel.Warning ||
+                    (category?.StartsWith("Microsoft.", StringComparison.Ordinal) != true &&
+                        category?.StartsWith("System.", StringComparison.Ordinal) != true)));
         }
         return logging;
     }

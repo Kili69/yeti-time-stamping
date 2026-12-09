@@ -65,6 +65,7 @@ All paths in this section are under
 | File or directory | Responsibility |
 |---|---|
 | [Program.cs](src/Yeti.TimeStamping.Server/Program.cs) | Composition root: file-only configuration, service registration, Kestrel, localization, security headers, IP admission, rate limiting, routes and HTTP/protocol error mapping. |
+| [ServerEventIds.cs](src/Yeti.TimeStamping.Server/ServerEventIds.cs) | Stable IDs for server lifecycle, successful timestamp issuance, warnings/errors and Debug-only TLS selection. |
 | [TimestampAuthority.cs](src/Yeti.TimeStamping.Server/TimestampAuthority.cs) | Strict RFC-3161 request decoding, policy/hash checks, DER `TSTInfo`, CMS signed attributes including `SigningCertificateV2`, signature verification and response/rejection encoding. |
 | [Signing.cs](src/Yeti.TimeStamping.Server/Signing.cs) | `ITimestampSigner`, the Windows certificate-store signer, cached certificate lifetime and TSA certificate rules. |
 | [AttestedClock.cs](src/Yeti.TimeStamping.Server/AttestedClock.cs) | `ITimestampClock`, attestation JSON contract and fail-closed freshness/offset checks before returning host UTC. It does not discipline the clock. |
@@ -112,11 +113,13 @@ All paths in this section are under
 
 | File | Responsibility |
 |---|---|
-| [Program.cs](src/Yeti.TimeStamping.ClockMonitor/Program.cs) | Worker composition root, executable-directory JSON configuration, options validation and selection of single-source or multi-source probing. |
+| [Program.cs](src/Yeti.TimeStamping.ClockMonitor/Program.cs) | Worker composition root, installed external JSON or development executable-directory configuration, options validation and selection of single-source or multi-source probing. |
+| [ClockSourceDiagnostics.cs](src/Yeti.TimeStamping.ClockMonitor/ClockSourceDiagnostics.cs) | Installation-only `--check-sources` protocol diagnostics without measurement-limit gating; reports validity and runtime-limit compliance separately, without publishing attestations. |
 | [ClockMonitorOptions.cs](src/Yeti.TimeStamping.ClockMonitor/ClockMonitorOptions.cs) | Monitor/source options, protocol/host validation, thresholds and feasible quorum checks. |
-| [ClockMonitorWorker.cs](src/Yeti.TimeStamping.ClockMonitor/ClockMonitorWorker.cs) | Owns the writer lock, measurement loop, logging and attestation invalidation on startup, failures and controlled shutdown. |
+| [ClockMonitorEventIds.cs](src/Yeti.TimeStamping.ClockMonitor/ClockMonitorEventIds.cs) | Stable IDs for lifecycle, measurements, threshold transitions, source status and attestation failures. |
+| [ClockMonitorWorker.cs](src/Yeti.TimeStamping.ClockMonitor/ClockMonitorWorker.cs) | Owns the writer lock, configurable measurement loop, transition-only Windows events and attestation invalidation on startup, every failure and controlled shutdown. |
 | [NtpClockProbe.cs](src/Yeti.TimeStamping.ClockMonitor/NtpClockProbe.cs) | `INtpClockProbe`, measurement/error types, DNS/UDP probing and `NtpProtocol` parsing, timestamp-era handling and measurement limits. |
-| [MultiSourceClockProbe.cs](src/Yeti.TimeStamping.ClockMonitor/MultiSourceClockProbe.cs) | Parallel probes, per-source failure handling, clock-jump detection and unambiguous offset-interval quorum selection. |
+| [MultiSourceClockProbe.cs](src/Yeti.TimeStamping.ClockMonitor/MultiSourceClockProbe.cs) | Parallel probes, per-source failure/recovery transitions, clock-jump detection and unambiguous offset-interval quorum selection. |
 | [NtsClockProbe.cs](src/Yeti.TimeStamping.ClockMonitor/NtsClockProbe.cs) | Authenticated UDP measurement, in-memory NTS sessions/cookies and key-establishment retry/backoff. |
 | [NtsKeyExchange.cs](src/Yeti.TimeStamping.ClockMonitor/NtsKeyExchange.cs) | TLS 1.3 NTS-KE, certificate validation, exported keys and disposable session state. |
 | [NtsProtocol.cs](src/Yeti.TimeStamping.ClockMonitor/NtsProtocol.cs) | NTS-KE records and authenticated NTP extensions, request identifiers, cookie handling and response authentication. |
@@ -150,7 +153,9 @@ how long it can still be accepted.
 
 | File | Responsibility |
 |---|---|
-| [ServiceLogging.cs](src/Yeti.TimeStamping.Logging/ServiceLogging.cs) | Shared registration, deferred JSON path selection, Debug+ file filtering and Application Information+ service-only events. |
+| [ServiceConfiguration.cs](src/Yeti.TimeStamping.Logging/ServiceConfiguration.cs) | Shared protected-locator resolution of per-service ProgramData JSON, with explicit failure for incomplete installations and development-only local defaults. |
+| [ServiceLogging.cs](src/Yeti.TimeStamping.Logging/ServiceLogging.cs) | Shared registration, deferred JSON path selection, Debug+ file filtering and Application Information+ service-only events without routine framework Information entries. |
+| [CompactEventLogLoggerProvider.cs](src/Yeti.TimeStamping.Logging/CompactEventLogLoggerProvider.cs) | Windows Application messages without redundant category/event-ID headers or request scopes; preserves source, ID, severity and exception details. |
 | [RollingFileLoggerProvider.cs](src/Yeti.TimeStamping.Logging/RollingFileLoggerProvider.cs) | Exclusive writer, UTF-8 formatting, synchronized strict 1-MiB rotation, overwritten `.save` backup and explicit I/O errors. |
 
 ## Tests
@@ -166,6 +171,8 @@ All files are in [tests/Yeti.TimeStamping.Tests](tests/Yeti.TimeStamping.Tests/)
 | [ClientRequestProtectionTests.cs](tests/Yeti.TimeStamping.Tests/ClientRequestProtectionTests.cs) | IP/CIDR validation, bans, concurrent requests, cooldown timing and admission capacity. |
 | [WebServerTests.cs](tests/Yeti.TimeStamping.Tests/WebServerTests.cs) | TLS selection, listener validation and real HTTP/HTTPS endpoint isolation. |
 | [LoggingTests.cs](tests/Yeti.TimeStamping.Tests/LoggingTests.cs) | File/event provider filtering, exact byte limits, UTF-8 splitting, concurrency, rotation failures and shutdown lifecycle. |
+| [RecordingLogger.cs](tests/Yeti.TimeStamping.Tests/RecordingLogger.cs) | Thread-safe log capture for worker/source transition and server lifecycle tests. |
+| [ServiceConfigurationTests.cs](tests/Yeti.TimeStamping.Tests/ServiceConfigurationTests.cs) | External configuration selection, custom paths, required installed JSON, invalid/missing locators and console-development compatibility. |
 | [ClockMonitorTests.cs](tests/Yeti.TimeStamping.Tests/ClockMonitorTests.cs) | NTP validation, local UDP measurement, timing limits and attestation writer/worker behavior. |
 | [ClockQuorumTests.cs](tests/Yeti.TimeStamping.Tests/ClockQuorumTests.cs) | Parallel-source configuration, quorum agreement, outliers, ambiguity and source failures. |
 | [NtsTests.cs](tests/Yeti.TimeStamping.Tests/NtsTests.cs) | NTS-KE, AEAD vectors, authenticated packets, cookies and replay/error handling. |
@@ -185,7 +192,7 @@ All files are in [tests/Yeti.TimeStamping.Tests](tests/Yeti.TimeStamping.Tests/)
 | [tools/Version.proj](tools/Version.proj) | Small MSBuild entry point for writing a generated version without building an executable. |
 | [tools/New-GitHubBuildVersions.ps1](tools/New-GitHubBuildVersions.ps1) | GitHub Actions-only atomic tag reservations and version-job outputs through `gh api`. |
 | [tools/Install-YetiTsa.ps1](tools/Install-YetiTsa.ps1) | Elevated Windows install/update/uninstall workflow, package/certificate checks, LocalService registrations/descriptions, scoped inbound firewall rule, service-SID ACLs, startup verification and guarded artifact/key-grant cleanup. |
-| [tools/New-YetiTsaPackage.ps1](tools/New-YetiTsaPackage.ps1) | Windows self-contained x64/ARM64 package publishing and ZIP creation. |
+| [tools/New-YetiTsaPackage.ps1](tools/New-YetiTsaPackage.ps1) | Windows self-contained x64/ARM64 publishing into fixed-name ZIPs under `release`; successful builds replace the previous package and delete older versioned ZIPs of that architecture; temporary builds are cleaned up. |
 | [.github/workflows/ci.yml](.github/workflows/ci.yml) | Push version allocation, Windows/Linux solution tests and no-rebuild publishing; no release upload step. |
 | [.github/dependabot.yml](.github/dependabot.yml) | Weekly NuGet and GitHub Actions update checks. |
 | [.gitignore](.gitignore) | Excludes generated outputs and local build state. |

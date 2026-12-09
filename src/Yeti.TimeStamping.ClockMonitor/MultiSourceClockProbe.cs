@@ -9,6 +9,7 @@ public sealed record SourceMeasurement(ClockSourceOptions Source, ClockMeasureme
 public sealed class MultiSourceClockProbe : INtpClockProbe, IDisposable
 {
     private readonly (ClockSourceOptions Source, INtpClockProbe Probe)[] probes;
+    private readonly bool[] failedSources;
     private readonly ClockMonitorOptions settings;
     private readonly TimeProvider timeProvider;
     private readonly ILogger<MultiSourceClockProbe> logger;
@@ -28,27 +29,36 @@ public sealed class MultiSourceClockProbe : INtpClockProbe, IDisposable
         this.timeProvider = timeProvider;
         this.logger = logger;
         probes = settings.Sources.Select(source => (source, createProbe(source))).ToArray();
+        failedSources = new bool[probes.Length];
     }
 
     public async Task<ClockMeasurement> MeasureAsync(CancellationToken cancellationToken)
     {
         var started = timeProvider.GetTimestamp();
         var startedAt = timeProvider.GetUtcNow();
-        var results = await Task.WhenAll(probes.Select(async entry =>
+        var results = await Task.WhenAll(probes.Select(async (entry, index) =>
         {
             try
             {
                 var measurement = await entry.Probe.MeasureAsync(cancellationToken);
                 NtpProtocol.ValidateMeasurement(measurement, settings);
-                logger.LogInformation("{Protocol} source {Server}: offset {OffsetMilliseconds} ms, uncertainty {RootDistanceMilliseconds} ms.",
+                if (failedSources[index])
+                    logger.LogInformation(ClockMonitorEventIds.SourceRecovered,
+                        "{Protocol} source {Server} is available again.", entry.Source.Protocol, entry.Source.Server);
+                failedSources[index] = false;
+                logger.LogDebug(ClockMonitorEventIds.SourceMeasured,
+                    "{Protocol} source {Server}: offset {OffsetMilliseconds} ms, uncertainty {RootDistanceMilliseconds} ms.",
                     entry.Source.Protocol, entry.Source.Server, measurement.OffsetMilliseconds, measurement.RootDistanceMilliseconds);
                 return new SourceMeasurement(entry.Source, measurement);
             }
             catch (Exception exception) when (exception is ClockMeasurementException or SocketException
                 or TimeoutException or IOException or UnauthorizedAccessException)
             {
-                logger.LogError(exception, "{Protocol} source {Server} failed and does not count toward the clock quorum.",
+                logger.Log(failedSources[index] ? LogLevel.Debug : LogLevel.Warning,
+                    ClockMonitorEventIds.SourceFailed, exception,
+                    "{Protocol} source {Server} failed and does not count toward the clock quorum.",
                     entry.Source.Protocol, entry.Source.Server);
+                failedSources[index] = true;
                 return null;
             }
         }));

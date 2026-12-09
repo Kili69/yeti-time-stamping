@@ -7,8 +7,12 @@ using Microsoft.Extensions.Options;
 
 namespace Yeti.TimeStamping.Server.Pages;
 
-public sealed class IndexModel(IOptions<TsaOptions> options, ITimestampSigner signer, ILogger<IndexModel> logger) : PageModel
+public sealed class IndexModel(IOptions<TsaOptions> options, IOptions<WebServerOptions> webOptions,
+    ITimestampSigner signer, ILogger<IndexModel> logger) : PageModel
 {
+    public string PageTitle => webOptions.Value.PageTitle;
+    public bool HasBackgroundImage => !string.IsNullOrEmpty(webOptions.Value.BackgroundImagePath);
+    public bool HasHeaderLogo => !string.IsNullOrEmpty(webOptions.Value.HeaderLogoPath);
     public string PolicyOid => options.Value.PolicyOid;
     public X509Certificate2? Certificate { get; private set; }
     public string CertificateSha256 { get; private set; } = "";
@@ -34,7 +38,7 @@ public sealed class IndexModel(IOptions<TsaOptions> options, ITimestampSigner si
         catch (Exception exception) when (exception is InvalidOperationException or CryptographicException
             or UnauthorizedAccessException or System.Security.SecurityException)
         {
-            logger.LogError(exception, "Public TSA certificate information is unavailable.");
+            logger.LogError(ServerEventIds.PublicCertificateUnavailable, exception, "Public TSA certificate information is unavailable.");
         }
     }
 }

@@ -3,8 +3,14 @@
   <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
   <resheader name="version"><value>2.0</value></resheader>
   <data name="Lead" xml:space="preserve"><value>Zeitstempel anfordern. Ohne Benutzerkonto.</value></data>
-  <data name="CertificateAndInterface" xml:space="preserve"><value>TSA-Zertifikat und Zeitstempelschnittstelle</value></data>
-  <data name="CertificateInformation" xml:space="preserve"><value>Zertifikatsinformationen</value></data>
+  <data name="NavigationLabel" xml:space="preserve"><value>Abschnitte</value></data>
+  <data name="NavAbout" xml:space="preserve"><value>Über die TSA</value></data>
+  <data name="AboutTitle" xml:space="preserve"><value>Was ist eine TSA?</value></data>
+  <data name="AboutDescription" xml:space="preserve"><value>Eine Zeitstempelstelle (Time Stamping Authority, TSA) stellt kryptografisch signierte Zeitstempel aus. Sie belegen, dass Daten, identifiziert durch ihren Hashwert, zu einem bestimmten Zeitpunkt existiert haben und seitdem nicht veraendert wurden.</value></data>
+  <data name="RfcCompliant" xml:space="preserve"><value>RFC-konform: implementiert RFC 3161 und RFC 5816</value></data>
+  <data name="ClockTitle" xml:space="preserve"><value>Aktuelle Zeit</value></data>
+  <data name="ClockLocal" xml:space="preserve"><value>Lokale Zeit</value></data>
+  <data name="CertificateInformation" xml:space="preserve"><value>TSA-Zertifikat</value></data>
   <data name="Subject" xml:space="preserve"><value>Subject</value></data>
   <data name="Issuer" xml:space="preserve"><value>Aussteller</value></data>
   <data name="SerialNumber" xml:space="preserve"><value>Seriennummer</value></data>
@@ -30,11 +36,10 @@
   <data name="ScriptPlaceholder" xml:space="preserve"><value>skript.signed.ps1</value></data>
   <data name="IssuanceRequirements" xml:space="preserve"><value>Der Dienst stellt ohne konfigurierte TSA-Identitaet und aktuelle Zeitsynchronisationspruefung keine Zeitstempel aus. Die Signatur allein begruendet keine oeffentliche oder qualifizierte Vertrauensstellung.</value></data>
   <data name="PolicyAndPrivacy" xml:space="preserve"><value>TSA-Policy und Datenschutz</value></data>
-  <data name="TsaDescription" xml:space="preserve"><value>Dieser Server stellt als Zeitstempelstelle (Time Stamping Authority, TSA) kryptografisch signierte Zeitstempel gemaess RFC 3161 und RFC 5816 bereit.</value></data>
   <data name="PolicyPrefix" xml:space="preserve"><value>Ausgestellte Zeitstempel werden der konfigurierten TSA-Policy mit der OID</value></data>
   <data name="PolicySuffix" xml:space="preserve"><value> zugeordnet. Die OID bezeichnet die angewendete Richtlinie; sie stellt fuer sich allein keinen Nachweis der Erfuellung ihrer Anforderungen dar.</value></data>
   <data name="PolicyMissing" xml:space="preserve"><value>Eine TSA-Policy ist nicht konfiguriert. Die Ausstellung von Zeitstempeln ist gesperrt.</value></data>
-  <data name="PrivacyDescription" xml:space="preserve"><value>Die Nutzung der Zeitstempelschnittstelle erfordert kein Benutzerkonto. Die Anwendung verarbeitet ausschliesslich die uebermittelten Hashwerte; Dokumente werden nicht uebertragen. Anfrage-Hashwerte werden von der Anwendung weder gespeichert noch protokolliert. Die Netzwerk- und Hosting-Infrastruktur kann Verbindungsdaten erfassen. Zur Missbrauchsabwehr verarbeitet der Server Quell-IP-Adressen voruebergehend im Arbeitsspeicher und gleicht sie mit konfigurierten IP-Sperren ab. Fuer die Festlegung und Veroeffentlichung der TSA-Policy, die Pruefung ihrer Anforderungen sowie die Datenschutzinformationen und Aufbewahrungsfristen ist der Betreiber verantwortlich.</value></data>
+  <data name="PrivacyDescription" xml:space="preserve"><value>Die Nutzung der Zeitstempelschnittstelle erfordert kein Benutzerkonto. Die Anwendung verarbeitet ausschliesslich die uebermittelten Hashwerte; Dokumente und Dateinamen werden nicht uebertragen. Erfolgreiche Ausstellungen protokollieren den uebermittelten Message-Imprint, Hashalgorithmus und die signierte TSA-UTC-Zeit in Windows-Event 2100 und im Diagnose-Dateilog. Bei Authenticode ist der Message-Imprint der Hash des Signaturwerts, nicht der gesamten Datei. Vollstaendige Anfragen, Nonces und Zeitstempeltokens werden nicht protokolliert. Die Netzwerk- und Hosting-Infrastruktur kann Verbindungsdaten erfassen. Zur Missbrauchsabwehr verarbeitet der Server Quell-IP-Adressen voruebergehend im Arbeitsspeicher und gleicht sie mit konfigurierten IP-Sperren ab. Fuer die Festlegung und Veroeffentlichung der TSA-Policy, die Pruefung ihrer Anforderungen sowie die Datenschutzinformationen und Aufbewahrungsfristen ist der Betreiber verantwortlich.</value></data>
   <data name="LogoAlt" xml:space="preserve"><value>Yeti-Logo</value></data>
   <data name="Version" xml:space="preserve"><value>Version</value></data>
 </root>

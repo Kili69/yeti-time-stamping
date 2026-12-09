@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.Pkcs;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
+using Microsoft.Extensions.Logging.Abstractions;
 using Yeti.TimeStamping.Server;
 
 namespace Yeti.TimeStamping.Tests;
@@ -12,7 +13,7 @@ public sealed class TimestampAuthorityTests : IDisposable
 {
     private readonly TestSigner signer = new();
     private readonly TestClock clock = new();
-    private TimestampAuthority Authority => new(signer, clock, TestSettings.Options);
+    private TimestampAuthority Authority => new(signer, clock, TestSettings.Options, NullLogger<TimestampAuthority>.Instance);
 
     [Theory]
     [InlineData("SHA256", true)]

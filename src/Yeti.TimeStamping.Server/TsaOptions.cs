@@ -10,7 +10,7 @@ public sealed class TsaOptions
     public StoreLocation CertificateStoreLocation { get; set; } = StoreLocation.LocalMachine;
     public string PolicyOid { get; set; } = "";
     public string ClockAttestationPath { get; set; } = "";
-    public int ClockAttestationMaxAgeSeconds { get; set; } = 60;
+    public int ClockAttestationMaxAgeSeconds { get; set; } = 90;
     public int MaximumClockOffsetMilliseconds { get; set; } = 500;
     public int RequestsPerMinute { get; set; } = 60;
     public int ClientRequestIntervalSeconds { get; set; } = 10;

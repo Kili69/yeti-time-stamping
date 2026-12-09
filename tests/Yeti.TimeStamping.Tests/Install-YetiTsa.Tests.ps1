@@ -201,11 +201,14 @@ try {
     $defaultClock = Get-YetiClockSettings @{
         NtpServer = $NtpServer; NtpPort = $NtpPort; NtsServer = $NtsServer; NtsPort = $NtsPort
     }
-    $expectedHosts = @('ptbtime1.ptb.de', 'ptbtime2.ptb.de', 'ptbtime3.ptb.de', 'ptbtime4.ptb.de')
+    $expectedHosts = @{
+        ntp = @('time.windows.com', 'time.nist.gov')
+        nts = @('time.cloudflare.com', 'nts.netnod.se')
+    }
     foreach ($protocol in @('ntp', 'nts')) {
         $defaultSources = @($defaultClock.Sources | Where-Object Protocol -eq $protocol)
-        Assert-Test ($defaultSources.Count -eq 4 -and
-            ($defaultSources.Server -join ',') -eq ($expectedHosts -join ',')) "Incorrect $protocol default server list."
+        Assert-Test ($defaultSources.Count -eq $expectedHosts[$protocol].Count -and
+            ($defaultSources.Server -join ',') -eq ($expectedHosts[$protocol] -join ',')) "Incorrect $protocol default server list."
         $expectedPort = if ($protocol -eq 'ntp') { 123 } else { 4460 }
         Assert-Test (@($defaultSources | Where-Object Port -ne $expectedPort).Count -eq 0) "Incorrect optional $protocol port default."
     }
@@ -213,6 +216,30 @@ try {
     $defaultSourceJson = ConvertTo-Json -InputObject $defaultClock.Sources -Depth 5 -Compress
     $templateSourceJson = ConvertTo-Json -InputObject $templateSources -Depth 5 -Compress
     Assert-Test ($defaultSourceJson -eq $templateSourceJson) 'Monitor template and installer default sources differ.'
+    Assert-Test ($defaultClock.NtpServer -eq $expectedHosts.ntp[0] -and
+        $monitor.ClockMonitor.NtpServer -eq $defaultClock.NtpServer) 'Legacy NTP defaults do not use the first configured NTP source.'
+    $diagnosticChecks = @(
+        [pscustomobject]@{
+            Source = [pscustomobject]@{ Protocol = 'ntp'; Server = 'slow.example.test'; EffectivePort = 123 }
+            Measurement = [pscustomobject]@{ RoundTripMilliseconds = 900; OffsetMilliseconds = 1 }
+            WithinLimits = $false; Error = 'Round trip: 900 ms (maximum 500 ms).'
+        },
+        [pscustomobject]@{
+            Source = [pscustomobject]@{ Protocol = 'nts'; Server = 'typo.example.test'; EffectivePort = 4460 }
+            Measurement = $null; WithinLimits = $false; Error = 'DNS lookup failed.'
+        },
+        [pscustomobject]@{
+            Source = [pscustomobject]@{ Protocol = 'ntp'; Server = 'valid.example.test'; EffectivePort = 123 }
+            Measurement = [pscustomobject]@{ RoundTripMilliseconds = 10; OffsetMilliseconds = 1 }
+            WithinLimits = $true; Error = $null
+        }
+    )
+    $diagnosticWarnings = @(Write-YetiClockSourceChecks -Checks $diagnosticChecks -ConfigurationPath 'monitor-settings.json' 3>&1)
+    Assert-Test ($diagnosticWarnings.Count -eq 2 -and
+        $diagnosticWarnings[0].ToString() -like '*valid protocol response*900 ms*Installation will continue*monitor-settings.json*' -and
+        $diagnosticWarnings[1].ToString() -like '*invalid or unreachable*DNS lookup failed*Installation will continue*') `
+        'Source validity or measurement-limit failures aborted installation or lacked actionable warnings.'
+    Assert-Fails { Write-YetiClockSourceChecks -Checks @() } '*returned no results*'
     $policy = $server.Timestamping.PolicyOid
     $interval = $server.Timestamping.ClientRequestIntervalSeconds
     $monitorRoundTrip = $monitor.ClockMonitor.MaximumRoundTripMilliseconds
@@ -331,7 +358,7 @@ try {
         }
         $server.Logging.File.Path = Join-Path $temporary 'Custom\Server\custom.log'
         $settings.DataDirectory = $temporary
-        $server.Timestamping.ClockAttestationMaxAgeSeconds = 60
+        $server.Timestamping.ClockAttestationMaxAgeSeconds = 90
         New-YetiConfigurations $server $monitor $settings | Out-Null
         Assert-Test ($server.Logging.File.Path -eq (Join-Path $temporary 'Custom\Server\custom.log')) 'Installer replaced a custom log path.'
         $server.Logging.File.Path = $oldServerLog
@@ -389,6 +416,39 @@ try {
         $packageDirectory = Join-Path $workspace 'Package'
         $dataDirectory = Join-Path $workspace 'Data'
         [IO.Directory]::CreateDirectory($dataDirectory) | Out-Null
+        $protectedConfigurations = Get-YetiConfigurationPaths (Join-Path $dataDirectory 'PermissionTest')
+        Set-YetiDirectoryAcl $dataDirectory @{
+            $serverSid = [Security.AccessControl.FileSystemRights]::ReadAndExecute
+            $monitorSid = [Security.AccessControl.FileSystemRights]::Modify
+        }
+        $dataSddl = (Get-Acl -LiteralPath $dataDirectory).Sddl
+        Initialize-YetiConfigurationDirectories -Paths $protectedConfigurations -ServerSid $serverSid -MonitorSid $monitorSid
+        foreach ($component in @('Server', 'ClockMonitor')) {
+            [IO.File]::WriteAllText($protectedConfigurations[$component], '{"configuration":"protected"}')
+        }
+        foreach ($component in @('Server', 'ClockMonitor')) {
+            $configAcl = Get-Acl -LiteralPath (Split-Path $protectedConfigurations[$component] -Parent)
+            $configRules = @($configAcl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]))
+            $ownerSid = if ($component -eq 'Server') { $serverSid } else { $monitorSid }
+            $otherSid = if ($component -eq 'Server') { $monitorSid } else { $serverSid }
+            $reader = @($configRules | Where-Object { $_.IdentityReference.Value -eq $ownerSid })
+            Assert-Test ($configAcl.AreAccessRulesProtected -and $configRules.Count -eq 4 -and $reader.Count -eq 1 -and
+                ($reader[0].FileSystemRights -band [Security.AccessControl.FileSystemRights]::ReadAndExecute) -eq
+                    [Security.AccessControl.FileSystemRights]::ReadAndExecute -and
+                ($reader[0].FileSystemRights -band ([Security.AccessControl.FileSystemRights]::Write -bor
+                    [Security.AccessControl.FileSystemRights]::Delete)) -eq 0) 'Configuration is not read-only for its service.'
+            Assert-Test (@($configRules | Where-Object { $_.IdentityReference.Value -in @($otherSid, 'S-1-5-19') }).Count -eq 0) `
+                'Configuration inherited writable data permissions or grants the other service access.'
+        }
+        Assert-Test ((Get-Acl -LiteralPath $dataDirectory).Sddl -eq $dataSddl) 'Configuration provisioning changed attestation directory ACLs.'
+        $script:initializeConfigurations = ${function:Initialize-YetiConfigurationDirectories}
+        $script:configurationServerSid = $serverSid
+        $script:configurationMonitorSid = $monitorSid
+        function Initialize-YetiConfigurationDirectories {
+            param([hashtable]$Paths)
+            & $script:initializeConfigurations -Paths $Paths `
+                -ServerSid $script:configurationServerSid -MonitorSid $script:configurationMonitorSid
+        }
         $dataFile = Join-Path $dataDirectory 'clock-attestation.json'
         [IO.File]::WriteAllText($dataFile, 'existing-data')
         $configurationHashes = @{}
@@ -567,22 +627,48 @@ try {
             Assert-Test ($Directories.Server -eq (Join-Path $temporary 'Logs\Server')) 'Update did not pass installed log directories.'
             $script:updateCalls.Add('Logs')
         }
-        $updateServer = [pscustomobject]@{ WebServer = [pscustomobject]@{ Port = 443 } }
+        $updateServer = [pscustomobject]@{
+            WebServer = [pscustomobject]@{ Port = 443 }
+            Timestamping = [pscustomobject]@{ ClockAttestationPath = $dataFile }
+        }
         $integrationCount = $script:scCalls.Count
         Invoke-YetiProgramUpdate -Package $packageDirectory -Installation $installation -Server $updateServer -LogDirectories $logDirectories -WhatIf
         Assert-Test ($script:updateCalls.Count -eq 0 -and
             $script:scCalls.Count -eq $integrationCount -and $script:firewall.LocalPort -eq 8080 -and
             @(Get-ChildItem -LiteralPath $installedDirectory -Directory -Filter 'Backup-*').Count -eq 0) 'WhatIf changed files, services or firewall.'
 
+        $migrationTarget = Join-Path $dataDirectory 'Config'
+        [IO.Directory]::CreateDirectory($migrationTarget) | Out-Null
+        Assert-Fails {
+            Invoke-YetiProgramUpdate -Package $packageDirectory -Installation $installation -Server $updateServer
+        } '*migration target already exists*'
+        Assert-Test ($script:updateCalls.Count -eq 0) 'A conflicting migration target changed service states.'
+        [IO.Directory]::Delete($migrationTarget, $false)
+        $script:failNextStart = $true
+        Assert-Fails {
+            Invoke-YetiProgramUpdate -Package $packageDirectory -Installation $installation -Server $updateServer `
+                -LogDirectories $logDirectories -WarningAction SilentlyContinue
+        } '*Simulated startup verification failure*'
+        Assert-Test (-not (Test-Path -LiteralPath (Join-Path $installedDirectory 'configuration-directory.txt')) -and
+            -not (Test-Path -LiteralPath (Join-Path $dataDirectory 'Config'))) 'Failed migration retained its locator or copied configurations.'
+        foreach ($component in @('Server', 'ClockMonitor')) {
+            Assert-Test ((Get-FileHash -LiteralPath (Join-Path $installedDirectory "$component\appsettings.json")).Hash -eq
+                $configurationHashes[$component]) 'Failed migration did not restore the original configuration.'
+        }
+        $script:updateCalls.Clear()
         Invoke-YetiProgramUpdate -Package $packageDirectory -Installation $installation -Server $updateServer -LogDirectories $logDirectories
         Assert-Test ($script:updateCalls[0].StartsWith('Stop:') -and $script:updateCalls[1] -eq 'Logs' -and
             $script:updateCalls[2].StartsWith('Start:')) 'Update did not provision logs between stopping and starting services.'
         Assert-Test ($script:firewall.LocalPort -eq 443 -and $script:scCalls.Count -eq $integrationCount + 2) 'Update did not reconcile firewall and both descriptions.'
-        $backup = @(Get-ChildItem -LiteralPath $installedDirectory -Directory -Filter 'Backup-*')[0].FullName
+        $backup = @(Get-ChildItem -LiteralPath $installedDirectory -Directory -Filter 'Backup-*' |
+            Sort-Object LastWriteTimeUtc -Descending)[0].FullName
+        $activeConfigurations = Get-YetiInstalledConfigurationPaths $installedDirectory
+        Assert-Test ($activeConfigurations.Root -eq (Join-Path $dataDirectory 'Config')) 'Legacy configurations were not migrated to the data directory.'
         foreach ($component in @('Server', 'ClockMonitor')) {
             $path = Join-Path $installedDirectory $component
             Assert-Test ([IO.File]::ReadAllText((Join-Path $path "Yeti.TimeStamping.$component.exe")) -eq 'new-program') 'Update did not replace programs.'
-            Assert-Test ((Get-FileHash -LiteralPath (Join-Path $path 'appsettings.json')).Hash -eq $configurationHashes[$component]) 'Update changed configuration bytes.'
+            Assert-Test ((Get-FileHash -LiteralPath $activeConfigurations[$component]).Hash -eq $configurationHashes[$component]) 'Update changed configuration bytes.'
+            Assert-Test (-not (Test-Path -LiteralPath (Join-Path $path 'appsettings.json'))) 'Installed programs still contain an active configuration or package template.'
             Assert-Test (-not (Test-Path -LiteralPath (Join-Path $path 'obsolete.dll'))) 'Update retained an obsolete dependency.'
             Assert-Test ([IO.File]::ReadAllText((Join-Path $backup "$component\Yeti.TimeStamping.$component.exe")) -eq 'old-program') 'Backup did not retain the old program.'
         }
@@ -603,7 +689,7 @@ try {
         } '*Simulated startup verification failure*'
         foreach ($component in @('Server', 'ClockMonitor')) {
             Assert-Test ([IO.File]::ReadAllText((Join-Path $installedDirectory "$component\Yeti.TimeStamping.$component.exe")) -eq 'rollback-program') 'Rollback did not restore programs.'
-            Assert-Test ((Get-FileHash -LiteralPath (Join-Path $installedDirectory "$component\appsettings.json")).Hash -eq $configurationHashes[$component]) 'Rollback changed configuration.'
+            Assert-Test ((Get-FileHash -LiteralPath $activeConfigurations[$component]).Hash -eq $configurationHashes[$component]) 'Rollback changed configuration.'
         }
         Assert-Test ($script:updateCalls[$script:updateCalls.Count - 1] -eq 'Start:Yeti.TimeStamping.ClockMonitor') 'Rollback did not restore the original running services.'
         Assert-Test ([IO.File]::ReadAllText($dataFile) -eq 'existing-data') 'Rollback changed attestation data.'
@@ -632,7 +718,7 @@ try {
         } '*Simulated firewall write failure*'
         foreach ($component in @('Server', 'ClockMonitor')) {
             Assert-Test ([IO.File]::ReadAllText((Join-Path $installedDirectory "$component\Yeti.TimeStamping.$component.exe")) -eq 'rollback-program' -and
-                (Get-FileHash -LiteralPath (Join-Path $installedDirectory "$component\appsettings.json")).Hash -eq $configurationHashes[$component]) 'Firewall failure did not restore programs and configuration.'
+                (Get-FileHash -LiteralPath $activeConfigurations[$component]).Hash -eq $configurationHashes[$component]) 'Firewall failure did not restore programs and configuration.'
         }
         Assert-Test ($script:firewall.LocalPort -eq 443 -and
             $script:updateCalls[$script:updateCalls.Count - 1] -eq 'Start:Yeti.TimeStamping.ClockMonitor') 'Firewall failure did not restore the rule and original service states.'
@@ -664,22 +750,42 @@ try {
             $service | Add-Member ScriptMethod WaitForStatus { param($Status, $Timeout) }
             return $service
         }
+        $script:failClockReadiness = $false
         function Wait-YetiAttestation {
             param($Path, $MaximumAge, $MaximumOffset, $NotBefore)
             Assert-Test ($NotBefore -gt [DateTimeOffset]::UtcNow.AddSeconds(-5)) 'Startup did not require a fresh measurement.'
             $script:startupOrder.Add('Attestation')
+            if ($script:failClockReadiness) { throw 'No acceptable clock measurement.' }
         }
+        $script:failWebCheck = $false
         function Test-YetiWebServer {
             param($Port, $TlsCertificate, $TsaThumbprint, $Http, $HostName, $Address)
             Assert-Test ($Address -eq '::1' -and $Port -eq 8443 -and $HostName -eq 'tsa.example.test') 'Update startup ignored the existing IPv6 binding, port or host.'
             $script:startupOrder.Add('Web')
+            if ($script:failWebCheck) { throw 'Web verification failed.' }
         }
-        & $startYetiServices -Server ([pscustomobject]@{
+        $startupServer = [pscustomobject]@{
             AllowedHosts = 'tsa.example.test'
             Timestamping = [pscustomobject]@{ ClockAttestationPath = $dataFile; ClockAttestationMaxAgeSeconds = 60; MaximumClockOffsetMilliseconds = 500 }
             WebServer = [pscustomobject]@{ ListenAddress = '::'; Port = 8443; Protocol = 'http' }
-        })
+        }
+        & $startYetiServices -Server $startupServer
         Assert-Test (($script:startupOrder -join ',') -eq 'Yeti.TimeStamping.ClockMonitor,Attestation,Yeti.TimeStamping.Server,Web') 'Services were not started and verified in dependency order.'
+        $script:failClockReadiness = $true
+        $script:startupOrder.Clear()
+        $startupWarnings = @(& $startYetiServices -Server $startupServer -SkipClockReadiness 3>&1)
+        Assert-Test (($script:startupOrder -join ',') -eq 'Yeti.TimeStamping.ClockMonitor,Yeti.TimeStamping.Server,Web' -and
+            $startupWarnings.Count -eq 1 -and $startupWarnings[0].ToString() -like '*services will remain installed*issuance stays blocked*') `
+            'New installations still require clock readiness or hide the issuance warning.'
+        $script:startupOrder.Clear()
+        Assert-Fails { & $startYetiServices -Server $startupServer } '*No acceptable clock measurement*'
+        Assert-Test (($script:startupOrder -join ',') -eq 'Yeti.TimeStamping.ClockMonitor,Attestation') 'Updates no longer require a valid attestation before starting the server.'
+        $script:failWebCheck = $true
+        Assert-Fails {
+            $WarningPreference = 'SilentlyContinue'
+            & $startYetiServices -Server $startupServer -SkipClockReadiness
+        } '*Web verification failed*'
+        $script:failWebCheck = $false
 
         $uninstallServer = [pscustomobject]@{
             Timestamping = [pscustomobject]@{ ClockAttestationPath = $dataFile; CertificateThumbprint = $long.Thumbprint }
@@ -693,8 +799,8 @@ try {
             ClockMonitor = [pscustomobject]@{ AttestationPath = $dataFile }
             Logging = [pscustomobject]@{ File = [pscustomobject]@{ Path = Join-Path $externalLogs 'monitor.log' } }
         }
-        [IO.File]::WriteAllText((Join-Path $installedDirectory 'Server\appsettings.json'), ($uninstallServer | ConvertTo-Json -Depth 10))
-        [IO.File]::WriteAllText((Join-Path $installedDirectory 'ClockMonitor\appsettings.json'), ($uninstallMonitor | ConvertTo-Json -Depth 10))
+        [IO.File]::WriteAllText($activeConfigurations.Server, ($uninstallServer | ConvertTo-Json -Depth 10))
+        [IO.File]::WriteAllText($activeConfigurations.ClockMonitor, ($uninstallMonitor | ConvertTo-Json -Depth 10))
         $script:testKeyPath = Join-Path $workspace 'retained-private-key'
         [IO.File]::WriteAllText($script:testKeyPath, 'retained-key')
         $actualServerSid = Get-YetiServerSid

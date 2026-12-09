@@ -140,7 +140,7 @@ For source builds and development tools, use the [developer prerequisites](devel
    `yeti-time-stamping-win-x64.zip` or `yeti-time-stamping-win-arm64.zip`.
    The first packages have not been published yet.
 2. Extract the complete ZIP, for example to `C:\Packages\yeti-time-stamping`.
-   It contains `Install-YetiTsa.ps1`, `README.md`, `LICENSE`, `Server` and `ClockMonitor`, including runtime dependencies, web assets and JSON templates.
+   It contains `Install-YetiTsa.ps1`, English/German READMEs and certificate guides, `LICENSE`, `Server` and `ClockMonitor`, including runtime dependencies, web assets and JSON templates.
    Certificates and private keys are never included.
 3. Provision the certificates and review the time sources. Open an **administrative PowerShell** and inspect the help:
 
@@ -164,7 +164,11 @@ For source builds and development tools, use the [developer prerequisites](devel
    ```
 
    Omit `-NonInteractive` for certificate confirmations and prompts for directories, port and sources.
-   The installer waits for a valid attestation, then checks the listener and TSA certificate access in the service context.
+   New installations check NTP/NTS protocol responses without applying RTT, offset or uncertainty limits.
+   Unavailable/invalid sources and measurements outside runtime limits produce warnings, not rollback.
+   Both services start and the installer verifies the listener and TSA certificate access in the service context.
+   Timestamp issuance stays blocked until the monitor obtains an acceptable measurement and quorum.
+   Adjust sources in the data directory's `Config\ClockMonitor\appsettings.json` to meet RTT and other measurement limits, then restart the monitor.
 6. Verify a real timestamp externally using the [quick-start commands](#3-quick-start).
    Review the **Application** Windows event log for both service names.
 
@@ -180,12 +184,12 @@ The [installer](tools/Install-YetiTsa.ps1) supports these new-installation setti
 | `-TsaCertificateThumbprint` | Explicit TSA selection; compatibility aliases `-CertificateThumbprint` and `-Thumbprint` | Suitable machine-trusted certificate with latest `NotAfter` |
 | `-TlsCertificateThumbprint` | Separate HTTPS certificate | Interactive selection; non-interactive latest suitable `NotAfter` |
 | `-InstallDirectory` | New local program directory | `%ProgramFiles%\yeti-time-stamping` |
-| `-DataDirectory` | New, non-overlapping local attestation and default log directory | `%ProgramData%\yeti-time-stamping` |
+| `-DataDirectory` | New, non-overlapping local configuration, attestation and default log directory | `%ProgramData%\yeti-time-stamping` |
 | `-ProgramDirectory` | Published source directory containing both components | Installer directory |
 | `-Port` | Listener port; alias `-HttpsPort` | HTTPS 443; HTTP 80 |
 | `-Http` | Explicitly use HTTP instead of HTTPS, not an additional listener | Off |
 | `-AllowedHosts` | Semicolon-separated HTTP host filter, not a firewall rule | `*` |
-| `-NtpServer` / `-NtsServer` | Source lists; `@()` disables that protocol | `ptbtime1.ptb.de` through `ptbtime4.ptb.de` for each |
+| `-NtpServer` / `-NtsServer` | Source lists; `@()` disables that protocol | NTP: `time.windows.com`, `time.nist.gov`; NTS: `time.cloudflare.com`, `nts.netnod.se` |
 | `-NtpPort` / `-NtsPort` | NTP UDP / NTS-KE TCP port | 123 / 4460 |
 | `-MinimumSources` / `-MinimumNtsSources` | Matching-source quorum / required NTS portion | 2 / 0 |
 | `-NonInteractive` | Disable prompts and confirmations | Off |
@@ -255,7 +259,12 @@ Deletions are not rolled back; inspect any error and remaining paths before retr
 <summary><b>Manual clock-monitor registration</b></summary>
 
 Prefer the installer above for coordinated service and key permissions.
-For a manual monitor installation, copy published files to `C:\Services\Yeti.TimeStamping.ClockMonitor`, configure its JSON, and create/restrict the local attestation directory yourself.
+For a manual monitor installation, copy published files to `C:\Services\yeti-time-stamping\ClockMonitor`.
+Copy the JSON template to `%ProgramData%\yeti-time-stamping\Config\ClockMonitor\appsettings.json`
+and restrict its directory to administrators/SYSTEM write and monitor read access.
+Protect the program directory and locator the same way, and grant the monitor
+read/traverse access to the configuration root.
+Create/restrict the local attestation directory yourself.
 Match the server and monitor paths; grant monitor write and server read access.
 Create a separate protected log directory and grant the monitor write access to it.
 Ensure the required runtime is installed for framework-dependent output.
@@ -265,7 +274,9 @@ Then run in an administrative PowerShell:
 if (-not [System.Diagnostics.EventLog]::SourceExists('Yeti.TimeStamping.ClockMonitor')) {
     [System.Diagnostics.EventLog]::CreateEventSource('Yeti.TimeStamping.ClockMonitor', 'Application')
 }
-sc.exe create Yeti.TimeStamping.ClockMonitor binPath= '"C:\Services\Yeti.TimeStamping.ClockMonitor\Yeti.TimeStamping.ClockMonitor.exe"' start= auto obj= 'NT AUTHORITY\LocalService'
+[IO.File]::WriteAllText('C:\Services\yeti-time-stamping\configuration-directory.txt', 'C:\ProgramData\yeti-time-stamping\Config')
+sc.exe create Yeti.TimeStamping.ClockMonitor binPath= '"C:\Services\yeti-time-stamping\ClockMonitor\Yeti.TimeStamping.ClockMonitor.exe"' start= auto obj= 'NT AUTHORITY\LocalService'
+sc.exe sidtype Yeti.TimeStamping.ClockMonitor unrestricted
 sc.exe failure Yeti.TimeStamping.ClockMonitor reset= 86400 actions= restart/5000/restart/15000/restart/60000
 sc.exe start Yeti.TimeStamping.ClockMonitor
 sc.exe query Yeti.TimeStamping.ClockMonitor
@@ -279,9 +290,23 @@ For console development and source builds, see [Clock monitor](developer.md#cloc
 
 ## 7. Configuration
 
-Application settings come **only from the required `appsettings.json`** for each process:
-`Server\appsettings.json` and `ClockMonitor\appsettings.json` under the installation directory.
-The server uses its content root, which is its executable directory as a service; the monitor always uses its executable directory.
+Application settings come **only from the required `appsettings.json`** for each process.
+The installed default paths are:
+
+```text
+C:\ProgramData\yeti-time-stamping\Config\Server\appsettings.json
+C:\ProgramData\yeti-time-stamping\Config\ClockMonitor\appsettings.json
+```
+
+`-DataDirectory` relocates this `Config` tree together with the attestation and default logs.
+Only administrators/SYSTEM can change configuration; each service can read its own
+protected configuration directory, not modify it or read the other service's JSON.
+The installer stores only a protected `configuration-directory.txt` path locator in
+the program directory; do not edit the package templates to change an installed service.
+Updates preserve JSON bytes and migrate the old executable-directory layout once.
+An existing migration target is never overwritten. Without a locator, Windows services
+fail to start rather than use package defaults. Source/console development without
+an installed locator retains the server content-root and monitor executable-directory JSON.
 Missing or malformed JSON prevents startup. **Restart the affected service after every change**; live reload is disabled.
 
 Environment variables, User Secrets, command-line values and `appsettings.*.json` do not override these application settings.
@@ -307,7 +332,7 @@ Colon notation below means nested JSON objects; escape backslashes as `\\` insid
 | `Timestamping:CertificateStoreLocation` | `LocalMachine`, including the source template and installer; suitable for `LocalService` with private-key permission |
 | `Timestamping:PolicyOid` | Operator-controlled policy OID; no usable production default |
 | `Timestamping:ClockAttestationPath` | Absolute local path matching the monitor |
-| `Timestamping:ClockAttestationMaxAgeSeconds` | Maximum age; 60 seconds |
+| `Timestamping:ClockAttestationMaxAgeSeconds` | Maximum age; 90 seconds |
 | `Timestamping:MaximumClockOffsetMilliseconds` | Maximum absolute offset; 500 ms |
 | `Timestamping:RequestsPerMinute` | Global `/tsa` limit per instance; 60 |
 | `Timestamping:ClientRequestIntervalSeconds` | Cooldown after an admitted request completes; 10 seconds |
@@ -316,7 +341,37 @@ Colon notation below means nested JSON objects; escape backslashes as `\\` insid
 | `WebServer:Port` | 1-65535; absent value uses HTTPS 443 / HTTP 80; source template explicitly uses 7102 |
 | `WebServer:ListenAddress` | `*` by default: all available IPv4/IPv6 interfaces; an explicit IP restricts binding |
 | `WebServer:CertificateThumbprint` | Empty by default; optional TLS selection in `LocalMachine\My`, otherwise latest suitable `NotAfter` |
+| `WebServer:PageTitle` | Heading and browser title as plain text; `yeti-time-stamping` |
+| `WebServer:BackgroundColor` | Solid page background as hex color (`#RGB` or `#RRGGBB`); `#eaf4ff` (light blue). Text colors switch automatically between light and dark backgrounds |
+| `WebServer:BackgroundImagePath` | Empty by default (no image); optional absolute local path to an existing image, such as PNG, JPEG, SVG or WebP, drawn over the background color |
+| `WebServer:HeaderLogoPath` | Empty by default (no logo); optional absolute local image path shown at the right end of the header bar |
 | `AllowedHosts` | Semicolon-separated accepted hostnames; default `*` allows every host header, not just trusted clients |
+
+### Website appearance
+
+The page has a header bar (clock image on the left, optional custom logo and a clock-with-stamp
+illustration on the right), a sticky section navigation, a short TSA description with its RFC compliance statement, the TSA certificate, the
+RFC 3161 interface usage, the TSA policy and data protection, and the Yeti footer with
+the product version. A side panel at the right edge shows the current time in UTC and
+in the browser's local time zone; it uses a small same-origin script (`script-src 'self'`).
+
+Edit the existing `WebServer` object in the installed server configuration, for example:
+
+```json
+"PageTitle": "Example TSA",
+"BackgroundColor": "#14202e",
+"HeaderLogoPath": "C:\\ProgramData\\yeti-time-stamping\\Config\\Server\\logo.png",
+"BackgroundImagePath": ""
+```
+
+Copy your images to those paths and allow the server service SID to read them, with
+write access restricted to administrators/SYSTEM. The protected server configuration
+directory already supplies those permissions. Restart `Yeti.TimeStamping.Server`.
+Use empty image paths to remove the images. Invalid titles or colors, missing
+images, relative/UNC paths and non-image extensions prevent startup.
+The images are public at `/background-image` and `/header-logo`; their directory and
+local paths are not published. No external image host or inline CSS is enabled. Keep
+custom images outside the program directory so updates preserve them.
 
 ### Logging
 
@@ -324,9 +379,39 @@ Both Windows services write **Information, Warning, Error and Critical** message
 **Windows Logs > Application**, using `Yeti.TimeStamping.Server` and
 `Yeti.TimeStamping.ClockMonitor` as event sources. The installer registers these sources.
 Console runs do not write Windows events.
+Windows event messages contain only the application message and exception details;
+the source, event ID and severity remain event metadata. Category and HTTP tracing
+scopes are not repeated in the message.
+
+The clock monitor emits Windows events only for startup/shutdown and state
+changes: attestation availability, source failures/recovery and crossing the
+100-ms warning thresholds in either direction. Repeated failures and routine
+measurements stay in the Debug file log. The server emits startup/shutdown,
+warnings/errors and one Information event for each successfully signed timestamp
+response. TLS selection and framework Information messages stay in the file log.
+
+| Service | Event IDs | Meaning |
+|---|---|---|
+| Clock monitor | `1000` / `1001` | Started / stopped |
+| Clock monitor | `1003` | Attestation available initially or after recovery |
+| Clock monitor | `1100` / `1101` | Absolute offset above 100 ms / recovered |
+| Clock monitor | `1102` / `1103` | Round trip above 100 ms / recovered |
+| Clock monitor | `1200` / `1202` | Attestation unavailable / invalidation failed critically |
+| Clock monitor | `1301` / `1302` | Source failed / recovered |
+| Server | `2000` / `2001` | Started / stopped |
+| Server | `2100` | Timestamp issued, including hash algorithm, full message imprint and token UTC time; not proof of client-side file signing |
+| Server | `2200` / `2201` / `2202` | Invalid language header / missing source IP / admission capacity exhausted |
+| Server | `2203` / `2204` | Attestation read failed / timestamp issuance blocked |
+| Server | `2205` / `2206` | Timestamp signing failed / public certificate unavailable |
+
+Event `2100` records the message imprint actually timestamped, not a separately
+computed file hash. For Authenticode this is the hash of the signature value.
+RFC 3161 does not transmit a filename; none is inferred or logged. The TSA time
+matches the signed token's millisecond precision, rather than the log-write time.
 
 Both services also write **Debug and higher** messages to UTF-8 files, including UTC
-timestamps, categories and exception details:
+timestamps, event IDs, categories and exception details. See the
+[developer guide](developer.md#service-logging) for Debug-only event IDs:
 
 | Service | Default `Logging:File:Path` |
 |---|---|
@@ -390,9 +475,14 @@ The global minute limit remains additional and per-instance and is charged only 
 
 ### Clock-monitor configuration
 
-Edit the [monitor template](src/Yeti.TimeStamping.ClockMonitor/appsettings.json), deployed beside the monitor executable.
-The template uses `ptbtime1.ptb.de` through `ptbtime4.ptb.de` for both NTP and NTS; review [PTB's service information](https://time.ptb.de/) and deliberately approve or replace them before use.
-No valid source means startup fails; there is no fabricated replacement measurement.
+Edit the installed data directory's `Config\ClockMonitor\appsettings.json`.
+The [monitor template](src/Yeti.TimeStamping.ClockMonitor/appsettings.json) supplies defaults for new installations only.
+The template lists `time.windows.com` first and `time.nist.gov` second for NTP.
+NTS remains separate and lists `time.cloudflare.com` first and `nts.netnod.se` second; review the [Cloudflare](https://developers.cloudflare.com/time-services/nts/) and [Netnod](https://www.netnod.se/netnod-time/how-to-use-nts) service information and deliberately approve or replace the sources before use.
+Allow outbound NTS-KE TCP port 4460 and the negotiated UDP endpoints; Netnod currently uses UDP port 4123.
+Sources are queried in parallel, not as an ordered failover chain. The legacy single-NTP default is `time.windows.com`.
+Without an acceptable source quorum, timestamp issuance remains blocked; there is no fabricated replacement measurement.
+New installations retain both services and warn instead of rolling back for source or measurement-limit failures.
 
 | Key under `ClockMonitor` | Meaning and default |
 |---|---|
@@ -403,21 +493,32 @@ No valid source means startup fails; there is no fabricated replacement measurem
 | `MinimumSources` | Matching successful sources; 2 |
 | `MinimumNtsSources` | Required NTS portion; 0, so NTS is not mandatory |
 | `AttestationPath` | Absolute local file path matching the server |
-| `IntervalSeconds` | Pause after a check; 15 seconds, allowed 5-30 |
+| `IntervalSeconds` | Pause after a completed check; 60 seconds, allowed 5-1800 |
 | `TimeoutSeconds` | Whole per-source operation, including DNS/TLS/UDP; 3 seconds |
 | `MaximumClockOffsetMilliseconds` | Absolute offset including uncertainty; 500 ms |
-| `MaximumRoundTripMilliseconds` | Network round trip excluding server processing; 100 ms |
-| `MaximumRootDistanceMilliseconds` | Root-delay/dispersion/network uncertainty limit; 100 ms |
+| `MaximumRoundTripMilliseconds` | Network round trip excluding server processing; 500 ms |
+| `MaximumRootDistanceMilliseconds` | Root-delay/dispersion/network uncertainty limit; 500 ms |
+
+Successful checks log separate warnings when the absolute clock offset or network round trip first exceeds 100 ms.
+Unchanged warnings do not repeat in Windows events; returning within the threshold logs recovery.
+Exactly 100 ms does not warn. Warnings do not block issuance while all acceptance checks pass;
+the default budget for absolute offset plus uncertainty remains 500 ms.
+New installations copy these defaults from the package. Updates preserve explicitly configured limits;
+review existing monitor configuration before changing them.
 
 Sources run in parallel. Successful offset intervals, including root distance, must overlap in one unambiguous quorum region.
 Its midpoint/half-width determine offset/uncertainty; disjoint sufficient quorums are rejected.
 The oldest participating measurement determines attestation age.
 Set the server's maximum age to at least `IntervalSeconds + 2 * TimeoutSeconds` for parallel sources, or `IntervalSeconds + TimeoutSeconds` for a single source; the installer checks this lower bound.
+The defaults are a 60-second pause and a 90-second maximum age, leaving measurement
+and scheduling headroom. Updates preserve existing values: to change the cadence,
+edit `ClockMonitor:IntervalSeconds` and the matching server maximum age in the
+installed JSON files, then restart both services. Explicit shorter intervals remain supported.
 Impossible quorums and duplicate protocol/host pairs prevent startup; outliers and failures are logged individually.
 
 > [!WARNING]
 > Defaults require two matching probes, **not two independent clocks**: NTP and NTS on the same host count separately.
-> The eight default probes target four hosts, and an NTP-only quorum is permitted.
+> The four default probes target four hostnames, and an NTP-only quorum is permitted.
 > Choose independent operators/networks and set `MinimumNtsSources` to at least `1` when authentication must be required.
 
 Two NTP sources, two NTS sources or a mixed pair may satisfy the default quorum.
@@ -545,6 +646,7 @@ That listener is not enabled by default and is not a recommendation for external
 |---|---|---|
 | HTTP 200 but no token | RFC 3161 rejection | Decode `response.tsr` with `openssl ts -reply -text`; inspect status/`failInfo` |
 | `timeNotAvailable` | Missing, stale, future or out-of-bounds attestation | Check monitor events, source reachability/quorum, shared path, ACLs and host synchronization |
+| Installation completes with clock-source warnings | Invalid/unreachable sources or RTT/offset/uncertainty outside runtime limits | Correct sources in the data directory's `Config\ClockMonitor\appsettings.json` and restart the monitor; services remain installed, but issuance stays blocked until clock checks pass |
 | Monitor stops processing | Cannot invalidate attestation or acquire writer ownership | Correct directory permissions; stop competing writers; do not remove an active lock |
 | HTTPS startup fails | Missing/unsuitable TLS certificate or inaccessible private key | Check `LocalMachine\My`, EKU, validity, explicit thumbprint and server SID key rights |
 | TCP connection to the TSA port fails | Missing listener, local/domain firewall policy or upstream filtering | Check `Get-NetTCPConnection -State Listen -LocalPort 443` locally (adapt port); inspect `Get-NetFirewallRule -Name Yeti.TimeStamping.Server.Inbound` and network policy; older installations need the updated installer |
@@ -566,7 +668,7 @@ Console runs print measurement results/errors; development instructions are in [
 - **Access permissions:** The security model relies on restricted configuration writes and private-key access. Service-specific SIDs separate monitor write access from server read/signing access; broad LocalService permissions weaken this boundary.
 - **Certificate and key lifecycle:** Certificate renewal, revocation, compromise response, backup/recovery and provider-side key protection remain deployment responsibilities. Builds and CI do not create production TSA certificates or credentials.
 - **Availability:** In-memory rate limits apply to one instance and do not replace edge/global rate limits or DDoS protection. Clock/source outages can prevent timestamp issuance; operational monitoring and alerting remain external concerns.
-- **Data protection:** Timestamp handlers do not store or log documents, request bodies, hashes, nonces or tokens. Framework diagnostic logs can contain URLs, IP addresses and other connection metadata; log access and retention are therefore restricted operational concerns. Infrastructure/network components may retain additional metadata; anonymous access does not imply unobservability.
+- **Data protection:** Successful issuance logs the hash algorithm, full submitted message imprint and signed TSA UTC time in event `2100` and the file log. Documents, filenames, complete request bodies, nonces and tokens are not logged. Framework diagnostic file logs can contain URLs, IP addresses and other connection metadata; log access and retention are therefore restricted operational concerns. Infrastructure/network components may retain additional metadata; anonymous access does not imply unobservability.
 - **Host-clock boundary:** The monitor measures the clock of the host on which it runs. Another VM's attestation or an uncontrolled sidecar cannot prove that host's time. A container is limited to read-only access to its own host's attestation; managed hosting without host-clock access is not covered.
 - **Trust and compliance:** TSA policy, privacy, retention, certificate status and trust chains depend on the deployment. This implementation is not a qualified timestamp service and replaces neither a conformity assessment nor an HSM audit.
 

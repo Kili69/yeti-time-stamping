@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using System.Text.Json;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Yeti.TimeStamping.ClockMonitor;
@@ -13,21 +14,23 @@ namespace Yeti.TimeStamping.Tests;
 public sealed class ClockMonitorTests
 {
     [Theory]
-    [InlineData("2026-12-06T12:00:00Z", 20)]
-    [InlineData("2026-12-06T12:00:00Z", -20)]
-    [InlineData("2036-02-07T06:28:17Z", 20)]
-    public void NtpMeasurementComputesHostOffsetAndHandlesEraRollover(string utc, double offset)
+    [InlineData("2026-12-06T12:00:00Z", 20, 50)]
+    [InlineData("2026-12-06T12:00:00Z", -20, 50)]
+    [InlineData("2036-02-07T06:28:17Z", 20, 50)]
+    [InlineData("2026-12-06T12:00:00Z", 1.2, 147)]
+    [InlineData("2026-12-06T12:00:00Z", 20, 500)]
+    public void NtpMeasurementComputesHostOffsetAndHandlesEraRollover(string utc, double offset, double roundTrip)
     {
         var sentAt = DateTimeOffset.Parse(utc);
         var request = NtpProtocol.CreateRequest(sentAt);
-        var remoteReceivedAt = sentAt.AddMilliseconds(25 - offset);
+        var remoteReceivedAt = sentAt.AddMilliseconds(roundTrip / 2 - offset);
         var response = Response(request, remoteReceivedAt, remoteReceivedAt);
         var measurement = NtpProtocol.ParseResponse(request, response, sentAt,
-            sentAt.AddMilliseconds(50), TimeSpan.FromMilliseconds(50), new ClockMonitorOptions());
+            sentAt.AddMilliseconds(roundTrip), TimeSpan.FromMilliseconds(roundTrip), new ClockMonitorOptions());
         Assert.InRange(measurement.OffsetMilliseconds, offset - 0.001, offset + 0.001);
-        Assert.Equal(50, measurement.RoundTripMilliseconds);
-        Assert.Equal(25, measurement.RootDistanceMilliseconds);
-        Assert.Equal(sentAt.AddMilliseconds(50), measurement.CheckedAtUtc);
+        Assert.Equal(roundTrip, measurement.RoundTripMilliseconds);
+        Assert.Equal(roundTrip / 2, measurement.RootDistanceMilliseconds);
+        Assert.Equal(sentAt.AddMilliseconds(roundTrip), measurement.CheckedAtUtc);
     }
 
     [Theory]
@@ -86,8 +89,11 @@ public sealed class ClockMonitorTests
     [InlineData(-400, 100, 100, true)]
     [InlineData(400.001, 100, 100, false)]
     [InlineData(-400.001, 100, 100, false)]
-    [InlineData(0, 100.001, 0, false)]
-    [InlineData(0, 0, 100.001, false)]
+    [InlineData(1.2, 147, 73.5, true)]
+    [InlineData(0, 500, 250, true)]
+    [InlineData(0, 0, 500, true)]
+    [InlineData(0, 500.001, 250, false)]
+    [InlineData(0, 0, 500.001, false)]
     [InlineData(double.NaN, 0, 0, false)]
     public void OffsetBudgetIncludesMeasurementUncertainty(double offset, double roundTrip,
         double rootDistance, bool accepted)
@@ -179,6 +185,79 @@ public sealed class ClockMonitorTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => probe.MeasureAsync(cancellation.Token));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SourceDiagnosticsSeparateProtocolValidityFromRuntimeLimits(bool nts)
+    {
+        var source = new ClockSourceOptions { Protocol = nts ? "nts" : "ntp", Server = "clock.example.test" };
+        var settings = new ClockMonitorOptions
+        {
+            Sources = [source], MinimumSources = 1,
+            AttestationPath = Path.Combine(Path.GetTempPath(), $"Yeti.Diagnostics.{Guid.NewGuid():N}.json")
+        };
+        var measurement = new ClockMeasurement(DateTimeOffset.UtcNow, 300, 1500, 750);
+        var result = Assert.Single(await ClockSourceDiagnostics.CheckAsync(settings, default, (_, probeOptions) =>
+        {
+            NtpProtocol.ValidateMeasurement(measurement, probeOptions.Value);
+            return new FixedProbe(measurement);
+        }));
+
+        Assert.Same(measurement, result.Measurement);
+        Assert.False(result.WithinLimits);
+        Assert.Contains("Round trip: 1500 ms (maximum 500 ms)", result.Error);
+        Assert.Throws<ClockMeasurementException>(() => NtpProtocol.ValidateMeasurement(measurement, settings));
+        Assert.False(File.Exists(settings.AttestationPath));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SourceDiagnosticsValidateUdpRepliesWithoutPublishingAttestations(bool malformed)
+    {
+        using var server = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var settings = new ClockMonitorOptions
+        {
+            NtpServer = "127.0.0.1",
+            NtpPort = ((IPEndPoint)server.Client.LocalEndPoint!).Port,
+            AttestationPath = Path.Combine(Path.GetTempPath(), $"Yeti.Diagnostics.{Guid.NewGuid():N}.json")
+        };
+        var now = DateTimeOffset.UtcNow;
+        var reply = Task.Run(async () =>
+        {
+            var received = await server.ReceiveAsync(timeout.Token);
+            var response = malformed ? new byte[48]
+                : Response(received.Buffer, now.AddMilliseconds(750), now.AddMilliseconds(750));
+            await server.SendAsync(response, received.RemoteEndPoint, timeout.Token);
+        }, timeout.Token);
+        var result = Assert.Single(await ClockSourceDiagnostics.CheckAsync(settings, timeout.Token,
+            (source, probeOptions) => new NtpClockProbe(probeOptions,
+                new DiagnosticTimeProvider(now), source)));
+        await reply;
+
+        Assert.Equal(malformed, result.Measurement is null);
+        Assert.False(result.WithinLimits);
+        Assert.NotEmpty(result.Error!);
+        if (!malformed)
+            Assert.Equal(1500, result.Measurement!.RoundTripMilliseconds);
+        Assert.False(File.Exists(settings.AttestationPath));
+    }
+
+    [Fact]
+    public async Task SourceDiagnosticsPreserveCallerCancellation()
+    {
+        var settings = new ClockMonitorOptions
+        {
+            NtpServer = "127.0.0.1",
+            AttestationPath = Path.Combine(Path.GetTempPath(), $"Yeti.Diagnostics.{Guid.NewGuid():N}.json")
+        };
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            ClockSourceDiagnostics.CheckAsync(settings, cancellation.Token));
+    }
+
     [Fact]
     public async Task SuccessfulCheckAtomicallyReplacesReadableAttestationAndMatchesServerSchema()
     {
@@ -210,6 +289,206 @@ public sealed class ClockMonitorTests
         {
             directory.Delete(recursive: true);
         }
+    }
+
+    [Theory]
+    [InlineData(0, 10, 0)]
+    [InlineData(100, 100, 0)]
+    [InlineData(-100, 100, 0)]
+    [InlineData(100.001, 10, 1)]
+    [InlineData(-100.001, 10, 1)]
+    [InlineData(1.2, 147, 1)]
+    [InlineData(-100.001, 147, 2)]
+    public async Task AcceptedMeasurementsWarnIndependentlyAboveOffsetAndRoundTripThresholds(
+        double offset, double roundTrip, int warningCount)
+    {
+        var directory = Directory.CreateTempSubdirectory("Yeti.TimeStamping.ClockMonitor.Tests.");
+        var path = Path.Combine(directory.FullName, "clock-attestation.json");
+        try
+        {
+            var options = Options.Create(new ClockMonitorOptions { AttestationPath = path });
+            var logger = new RecordingLogger<ClockMonitorWorker>();
+            using var worker = new ClockMonitorWorker(
+                new FixedProbe(new ClockMeasurement(DateTimeOffset.UtcNow, offset, roundTrip, 5)),
+                new AttestationWriter(options), options, TimeProvider.System, logger);
+
+            Assert.True(await worker.CheckOnceAsync(default));
+            Assert.True(await worker.CheckOnceAsync(default));
+            Assert.True(File.Exists(path));
+            var warnings = logger.Entries.Where(entry => entry.Level == LogLevel.Warning).ToArray();
+            Assert.Equal(warningCount, warnings.Length);
+            if (Math.Abs(offset) > 100)
+                Assert.Contains(warnings, entry => entry.Message.Contains("Clock offset", StringComparison.Ordinal));
+            if (roundTrip > 100)
+                Assert.Contains(warnings, entry => entry.Message.Contains("Clock round trip", StringComparison.Ordinal));
+            Assert.All(logger.Entries, entry => Assert.NotEqual(0, entry.EventId.Id));
+            Assert.Single(logger.Entries, entry => entry.Level == LogLevel.Information && entry.EventId.Id == 1003);
+            Assert.DoesNotContain(logger.Entries, entry => entry.Level >= LogLevel.Error);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task MeasurementWarningsReportRecoveryAndCanRecurWithoutRepeatingUnchangedWarnings()
+    {
+        var directory = Directory.CreateTempSubdirectory("Yeti.TimeStamping.ClockMonitor.Tests.");
+        try
+        {
+            var options = Options.Create(new ClockMonitorOptions
+            {
+                AttestationPath = Path.Combine(directory.FullName, "clock-attestation.json")
+            });
+            var probe = new SwitchableProbe(new ClockMeasurement(DateTimeOffset.UtcNow, -101, 147, 5));
+            var logger = new RecordingLogger<ClockMonitorWorker>();
+            using var worker = new ClockMonitorWorker(probe, new AttestationWriter(options),
+                options, TimeProvider.System, logger);
+            Assert.True(await worker.CheckOnceAsync(default));
+            Assert.True(await worker.CheckOnceAsync(default));
+            probe.Measurement = probe.Measurement with { OffsetMilliseconds = -100, RoundTripMilliseconds = 100 };
+            Assert.True(await worker.CheckOnceAsync(default));
+            Assert.True(await worker.CheckOnceAsync(default));
+            probe.Measurement = probe.Measurement with { OffsetMilliseconds = 101, RoundTripMilliseconds = 101 };
+            Assert.True(await worker.CheckOnceAsync(default));
+
+            Assert.Equal(new[] { 1100, 1102, 1101, 1103, 1100, 1102 },
+                logger.Entries.Where(entry => entry.EventId.Id is >= 1100 and <= 1103)
+                    .Select(entry => entry.EventId.Id));
+            Assert.Equal(4, logger.Entries.Count(entry => entry.Level == LogLevel.Warning));
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public async Task ClockFailuresOnlyEmitEventsOnTransitionsButAlwaysInvalidateTheAttestation()
+    {
+        var directory = Directory.CreateTempSubdirectory("Yeti.TimeStamping.ClockMonitor.Tests.");
+        var path = Path.Combine(directory.FullName, "clock-attestation.json");
+        try
+        {
+            var options = Options.Create(new ClockMonitorOptions { AttestationPath = path });
+            var probe = new SwitchableProbe(new ClockMeasurement(DateTimeOffset.UtcNow, 0, 10, 5));
+            var logger = new RecordingLogger<ClockMonitorWorker>();
+            using var worker = new ClockMonitorWorker(probe, new AttestationWriter(options),
+                options, TimeProvider.System, logger);
+            Assert.True(await worker.CheckOnceAsync(default));
+            Assert.True(await worker.CheckOnceAsync(default));
+            probe.Failure = new TimeoutException("Test timeout.");
+            Assert.False(await worker.CheckOnceAsync(default));
+            Assert.False(File.Exists(path));
+            await File.WriteAllTextAsync(path, "must also be removed on repeated failures");
+            Assert.False(await worker.CheckOnceAsync(default));
+            Assert.False(File.Exists(path));
+            probe.Failure = null;
+            Assert.True(await worker.CheckOnceAsync(default));
+            Assert.True(await worker.CheckOnceAsync(default));
+            probe.Failure = new ClockMeasurementException("Test invalid response.");
+            Assert.False(await worker.CheckOnceAsync(default));
+            Assert.False(File.Exists(path));
+
+            Assert.Equal(2, logger.Entries.Count(entry => entry.Level == LogLevel.Information && entry.EventId.Id == 1003));
+            Assert.Equal(2, logger.Entries.Count(entry => entry.Level == LogLevel.Error && entry.EventId.Id == 1200));
+            var repeated = Assert.Single(logger.Entries, entry => entry.Level == LogLevel.Debug && entry.EventId.Id == 1200);
+            Assert.IsType<TimeoutException>(repeated.Exception);
+            Assert.All(logger.Entries, entry => Assert.NotEqual(0, entry.EventId.Id));
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public async Task SourceEventsOnlyReportFailuresAndRecoveryPerSource()
+    {
+        var measurement = new ClockMeasurement(DateTimeOffset.UtcNow, 0, 10, 5);
+        var first = new SwitchableProbe(measurement);
+        var second = new SwitchableProbe(measurement);
+        var settings = Options.Create(new ClockMonitorOptions
+        {
+            Sources = [new() { Server = "first.example.test" }, new() { Server = "second.example.test" }],
+            MinimumSources = 1
+        });
+        var logger = new RecordingLogger<MultiSourceClockProbe>();
+        using var probe = new MultiSourceClockProbe(settings, TimeProvider.System, logger,
+            source => source.Server == "first.example.test" ? first : second);
+        await probe.MeasureAsync(default);
+        await probe.MeasureAsync(default);
+        Assert.DoesNotContain(logger.Entries, entry => entry.Level >= LogLevel.Information);
+        first.Failure = new TimeoutException("First source unavailable.");
+        await probe.MeasureAsync(default);
+        await probe.MeasureAsync(default);
+        first.Failure = null;
+        second.Failure = new TimeoutException("Second source unavailable.");
+        await probe.MeasureAsync(default);
+        await probe.MeasureAsync(default);
+        second.Failure = null;
+        await probe.MeasureAsync(default);
+
+        foreach (var server in new[] { "first.example.test", "second.example.test" })
+        {
+            Assert.Single(logger.Entries, entry => entry.Level == LogLevel.Warning && entry.EventId.Id == 1301 &&
+                entry.Message.Contains(server, StringComparison.Ordinal));
+            Assert.Single(logger.Entries, entry => entry.Level == LogLevel.Information && entry.EventId.Id == 1302 &&
+                entry.Message.Contains(server, StringComparison.Ordinal));
+            Assert.Single(logger.Entries, entry => entry.Level == LogLevel.Debug && entry.EventId.Id == 1301 &&
+                entry.Message.Contains(server, StringComparison.Ordinal));
+        }
+        Assert.All(logger.Entries, entry => Assert.NotEqual(0, entry.EventId.Id));
+    }
+
+    [Theory]
+    [InlineData(null, 60)]
+    [InlineData(15, 15)]
+    [InlineData(120, 120)]
+    public async Task WorkerUsesTheDefaultOrExplicitAttestationInterval(int? configuredSeconds, int expectedSeconds)
+    {
+        var directory = Directory.CreateTempSubdirectory("Yeti.TimeStamping.ClockMonitor.Tests.");
+        var settings = new ClockMonitorOptions
+        {
+            AttestationPath = Path.Combine(directory.FullName, "clock-attestation.json")
+        };
+        if (configuredSeconds is { } seconds)
+            settings.IntervalSeconds = seconds;
+        var options = Options.Create(settings);
+        var timeProvider = new DelayRecordingTimeProvider();
+        var logger = new RecordingLogger<ClockMonitorWorker>();
+        using var worker = new ClockMonitorWorker(
+            new FixedProbe(new ClockMeasurement(DateTimeOffset.UtcNow, 0, 0, 0)),
+            new AttestationWriter(options), options, timeProvider, logger);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        try
+        {
+            await worker.StartAsync(timeout.Token);
+            var delay = await timeProvider.ScheduledDelay.Task.WaitAsync(timeout.Token);
+            Assert.Equal(TimeSpan.FromSeconds(expectedSeconds), delay);
+            Assert.True(File.Exists(settings.AttestationPath));
+            await worker.StopAsync(timeout.Token);
+            Assert.Equal(new[] { 1000, 1003, 1001 },
+                logger.Entries.Where(entry => entry.Level >= LogLevel.Information).Select(entry => entry.EventId.Id));
+        }
+        finally
+        {
+            await worker.StopAsync(default);
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(4, false)]
+    [InlineData(5, true)]
+    [InlineData(15, true)]
+    [InlineData(60, true)]
+    [InlineData(120, true)]
+    [InlineData(1800, true)]
+    [InlineData(1801, false)]
+    public void ConfigurableIntervalsAllowTheNewDefaultAndPreserveExplicitShorterValues(int seconds, bool valid)
+    {
+        Assert.Equal(valid, ClockMonitorOptions.IsValid(new ClockMonitorOptions
+        {
+            NtpServer = "clock.example.test",
+            AttestationPath = Path.Combine(Path.GetTempPath(), "clock-attestation.json"),
+            IntervalSeconds = seconds
+        }));
     }
 
     [Theory]
@@ -332,6 +611,24 @@ public sealed class ClockMonitorTests
         public Task<ClockMeasurement> MeasureAsync(CancellationToken cancellationToken) => Task.FromResult(measurement);
     }
 
+    private sealed class SwitchableProbe(ClockMeasurement measurement) : INtpClockProbe
+    {
+        public ClockMeasurement Measurement { get; set; } = measurement;
+        public Exception? Failure { get; set; }
+        public Task<ClockMeasurement> MeasureAsync(CancellationToken cancellationToken) =>
+            Failure is { } failure ? Task.FromException<ClockMeasurement>(failure) : Task.FromResult(Measurement);
+    }
+
+    private sealed class DelayRecordingTimeProvider : TimeProvider
+    {
+        public TaskCompletionSource<TimeSpan> ScheduledDelay { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            ScheduledDelay.TrySetResult(dueTime);
+            return base.CreateTimer(callback, state, Timeout.InfiniteTimeSpan, period);
+        }
+    }
+
     private sealed class FailedProbe(Exception exception) : INtpClockProbe
     {
         public Task<ClockMeasurement> MeasureAsync(CancellationToken cancellationToken) =>
@@ -341,5 +638,15 @@ public sealed class ClockMonitorTests
     private sealed class FixedTimeProvider(DateTimeOffset now) : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => now;
+    }
+
+    private sealed class DiagnosticTimeProvider(DateTimeOffset now) : TimeProvider
+    {
+        private int readings;
+        private long timestamp;
+        public override long TimestampFrequency => 1000;
+        public override long GetTimestamp() => Interlocked.Add(ref timestamp, 1500);
+        public override DateTimeOffset GetUtcNow() =>
+            now.AddMilliseconds(Interlocked.Increment(ref readings) == 1 ? 0 : 1500);
     }
 }

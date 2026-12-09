@@ -3,8 +3,14 @@
   <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
   <resheader name="version"><value>2.0</value></resheader>
   <data name="Lead" xml:space="preserve"><value>Request timestamps. No user account required.</value></data>
-  <data name="CertificateAndInterface" xml:space="preserve"><value>TSA certificate and timestamp interface</value></data>
-  <data name="CertificateInformation" xml:space="preserve"><value>Certificate information</value></data>
+  <data name="NavigationLabel" xml:space="preserve"><value>Sections</value></data>
+  <data name="NavAbout" xml:space="preserve"><value>About the TSA</value></data>
+  <data name="AboutTitle" xml:space="preserve"><value>What is a TSA?</value></data>
+  <data name="AboutDescription" xml:space="preserve"><value>A Time Stamping Authority (TSA) issues cryptographically signed timestamps. They prove that a piece of data, identified by its hash, existed at a specific point in time and has not been altered since.</value></data>
+  <data name="RfcCompliant" xml:space="preserve"><value>RFC compliant: implements RFC 3161 and RFC 5816</value></data>
+  <data name="ClockTitle" xml:space="preserve"><value>Current time</value></data>
+  <data name="ClockLocal" xml:space="preserve"><value>Local time</value></data>
+  <data name="CertificateInformation" xml:space="preserve"><value>TSA certificate</value></data>
   <data name="Subject" xml:space="preserve"><value>Subject</value></data>
   <data name="Issuer" xml:space="preserve"><value>Issuer</value></data>
   <data name="SerialNumber" xml:space="preserve"><value>Serial number</value></data>
@@ -30,11 +36,10 @@
   <data name="ScriptPlaceholder" xml:space="preserve"><value>script.signed.ps1</value></data>
   <data name="IssuanceRequirements" xml:space="preserve"><value>The service does not issue timestamps without a configured TSA identity and a current time synchronization check. A signature alone does not establish public trust or qualified trust-service status.</value></data>
   <data name="PolicyAndPrivacy" xml:space="preserve"><value>TSA policy and data protection</value></data>
-  <data name="TsaDescription" xml:space="preserve"><value>This server operates as a Time Stamping Authority (TSA), providing cryptographically signed timestamps in accordance with RFC 3161 and RFC 5816.</value></data>
   <data name="PolicyPrefix" xml:space="preserve"><value>Issued timestamps are assigned to the configured TSA policy identified by OID</value></data>
   <data name="PolicySuffix" xml:space="preserve"><value>. The OID identifies the applied policy; it does not, by itself, demonstrate compliance with its requirements.</value></data>
   <data name="PolicyMissing" xml:space="preserve"><value>No TSA policy is configured. Timestamp issuance is disabled.</value></data>
-  <data name="PrivacyDescription" xml:space="preserve"><value>No user account is required to use the timestamp interface. The application processes only submitted hashes; documents are not transmitted. Request hashes are neither stored nor logged by the application. Network and hosting infrastructure may collect connection data. To prevent abuse, the server temporarily processes source IP addresses in memory and checks them against configured IP bans. The operator is responsible for defining and publishing the TSA policy, verifying its requirements, and providing data protection information and retention periods.</value></data>
+  <data name="PrivacyDescription" xml:space="preserve"><value>No user account is required to use the timestamp interface. The application processes only submitted hashes; documents and filenames are not transmitted. Successful issuance logs the submitted message imprint, hash algorithm and signed TSA UTC time in Windows event 2100 and the diagnostic file log. For Authenticode, the message imprint is the hash of the signature value, not of the complete file. Complete requests, nonces and timestamp tokens are not logged. Network and hosting infrastructure may collect connection data. To prevent abuse, the server temporarily processes source IP addresses in memory and checks them against configured IP bans. The operator is responsible for defining and publishing the TSA policy, verifying its requirements, and providing data protection information and retention periods.</value></data>
   <data name="LogoAlt" xml:space="preserve"><value>Yeti logo</value></data>
   <data name="Version" xml:space="preserve"><value>Version</value></data>
 </root>

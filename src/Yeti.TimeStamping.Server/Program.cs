@@ -16,13 +16,15 @@ var builder = WebApplication.CreateBuilder(new WebApplicationOptions
 });
 builder.Configuration.Sources.Clear();
 builder.Configuration.SetBasePath(builder.Environment.ContentRootPath)
-    .AddJsonFile("appsettings.json", optional: false, reloadOnChange: false);
+    .AddJsonFile(ServiceConfiguration.ResolvePath("Server", AppContext.BaseDirectory,
+        builder.Environment.ContentRootPath, WindowsServiceHelpers.IsWindowsService()),
+        optional: false, reloadOnChange: false);
 builder.Services.AddWindowsService(options => options.ServiceName = "Yeti.TimeStamping.Server");
 builder.Logging.AddYetiServiceLogging(builder.Configuration, "Yeti.TimeStamping.Server",
     WindowsServiceHelpers.IsWindowsService());
 X509Certificate2? tlsCertificate = null;
 builder.Services.AddOptions<WebServerOptions>().BindConfiguration(WebServerOptions.Section)
-    .Validate(WebServerOptions.IsValid, "Configure WebServer.Protocol (https/http), an IP address or *, port and optional TLS thumbprint.")
+    .Validate(WebServerOptions.IsValid, "Configure valid WebServer listener settings, a nonempty PageTitle, a hex BackgroundColor and optional existing absolute local BackgroundImagePath and HeaderLogoPath files with image extensions.")
     .ValidateOnStart();
 builder.Services.AddOptions<TsaOptions>().BindConfiguration(TsaOptions.Section)
     .Validate(options => options.RequestsPerMinute > 0 &&
@@ -60,7 +62,7 @@ builder.Services.Configure<RequestLocalizationOptions>(options =>
         else if (context.Request.Headers.AcceptLanguage.Count > 0)
         {
             context.RequestServices.GetRequiredService<ILogger<Program>>()
-                .LogWarning("Invalid Accept-Language header; the page will use English.");
+                .LogWarning(ServerEventIds.InvalidLanguageHeader, "Invalid Accept-Language header; the page will use English.");
         }
         return Task.FromResult<ProviderCultureResult?>(new ProviderCultureResult(language));
     })];
@@ -80,7 +82,7 @@ builder.WebHost.ConfigureKestrel(options =>
     {
         tlsCertificate = TlsCertificateLoader.Load(web.CertificateThumbprint);
         options.ApplicationServices.GetRequiredService<ILogger<Program>>()
-            .LogInformation("Using TLS certificate {Thumbprint}, valid until {NotAfterUtc}.",
+            .LogDebug(ServerEventIds.TlsCertificateSelected, "Using TLS certificate {Thumbprint}, valid until {NotAfterUtc}.",
                 tlsCertificate.Thumbprint, tlsCertificate.NotAfter.ToUniversalTime());
     }
     web.ConfigureEndpoints(options, tlsCertificate);
@@ -88,13 +90,17 @@ builder.WebHost.ConfigureKestrel(options =>
 
 var app = builder.Build();
 app.Lifetime.ApplicationStopped.Register(() => tlsCertificate?.Dispose());
+app.Lifetime.ApplicationStarted.Register(() =>
+    app.Logger.LogInformation(ServerEventIds.ServerStarted, "TSA server started."));
+app.Lifetime.ApplicationStopped.Register(() =>
+    app.Logger.LogInformation(ServerEventIds.ServerStopped, "TSA server stopped."));
 app.UseExceptionHandler();
 app.Use(async (context, next) =>
 {
     context.Response.Headers.CacheControl = "no-store";
     context.Response.Headers.XContentTypeOptions = "nosniff";
     context.Response.Headers["Content-Security-Policy"] =
-        "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+        "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
     context.Response.Headers["Referrer-Policy"] = "no-referrer";
     await next();
 });
@@ -108,7 +114,7 @@ app.Use(async (context, next) =>
     var address = context.Connection.RemoteIpAddress;
     if (address is null)
     {
-        app.Logger.LogError("Request rejected because the connection has no source IP address.");
+        app.Logger.LogError(ServerEventIds.MissingSourceAddress, "Request rejected because the connection has no source IP address.");
         context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
         return;
     }
@@ -126,7 +132,7 @@ app.Use(async (context, next) =>
     if (!admission.Allowed)
     {
         if (admission.CapacityExhausted)
-            app.Logger.LogWarning("Client admission capacity is exhausted.");
+            app.Logger.LogWarning(ServerEventIds.AdmissionCapacityExhausted, "Client admission capacity is exhausted.");
         context.Response.StatusCode = admission.CapacityExhausted
             ? StatusCodes.Status503ServiceUnavailable : StatusCodes.Status429TooManyRequests;
         context.Response.Headers.RetryAfter = admission.RetryAfterSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -142,6 +148,22 @@ app.Use(async (context, next) =>
     }
 });
 app.UseStaticFiles();
+app.MapGet("/background-image", (IOptions<WebServerOptions> options) =>
+{
+    var settings = options.Value;
+    return settings.BackgroundImagePath is { Length: > 0 } path
+        ? Results.File(path, settings.BackgroundImageContentType)
+        : Results.NotFound();
+}).AllowAnonymous();
+app.MapGet("/header-logo", (IOptions<WebServerOptions> options) =>
+{
+    var settings = options.Value;
+    return settings.HeaderLogoPath is { Length: > 0 } path
+        ? Results.File(path, settings.HeaderLogoContentType)
+        : Results.NotFound();
+}).AllowAnonymous();
+app.MapGet("/theme.css", (IOptions<WebServerOptions> options) =>
+    Results.Text(options.Value.ToThemeCss(), "text/css")).AllowAnonymous();
 app.MapGet("/health/live", () => Results.Ok(new { status = "alive" })).AllowAnonymous();
 app.MapPost("/tsa", async (HttpContext context, TimestampAuthority authority,
     FixedWindowRateLimiter signingLimiter, ServiceCounters counters, ILogger<Program> logger) =>
@@ -172,7 +194,6 @@ app.MapPost("/tsa", async (HttpContext context, TimestampAuthority authority,
             return lease.IsAcquired;
         });
         counters.RecordIssued();
-        logger.LogDebug("Timestamp response issued.");
         return Results.Bytes(response, "application/timestamp-reply");
     }
     catch (SigningCapacityExceededException)
@@ -183,7 +204,7 @@ app.MapPost("/tsa", async (HttpContext context, TimestampAuthority authority,
     {
         counters.RecordRejected();
         if (exception.FailureBit == 14)
-            logger.LogWarning("Timestamp issuance blocked: {Reason}", exception.Message);
+            logger.LogWarning(ServerEventIds.TimestampIssuanceBlocked, "Timestamp issuance blocked: {Reason}", exception.Message);
         return Results.Bytes(TimestampAuthority.Reject(exception.FailureBit, exception.Message),
             "application/timestamp-reply");
     }
@@ -195,7 +216,7 @@ app.MapPost("/tsa", async (HttpContext context, TimestampAuthority authority,
         or UnauthorizedAccessException or System.Security.SecurityException)
     {
         counters.RecordRejected();
-        logger.LogError(exception, "Timestamp signing failed.");
+        logger.LogError(ServerEventIds.TimestampSigningFailed, exception, "Timestamp signing failed.");
         return Results.Bytes(TimestampAuthority.Reject(25, "Timestamp signing is unavailable."),
             "application/timestamp-reply");
     }

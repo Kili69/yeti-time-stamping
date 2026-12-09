@@ -13,7 +13,9 @@ public sealed class ClockAndCertificateTests
     [InlineData(0, 0, true)]
     [InlineData(60, 500, true)]
     [InlineData(60, -500, true)]
-    [InlineData(61, 0, false)]
+    [InlineData(90, 500, true)]
+    [InlineData(90, -500, true)]
+    [InlineData(91, 0, false)]
     [InlineData(-1, 0, false)]
     [InlineData(0, 501, false)]
     [InlineData(0, -501, false)]
@@ -147,7 +149,8 @@ public sealed class ClockAndCertificateTests
                     PolicyOid = TestSettings.Policy
                 });
                 using var signer = new CertificateStoreTimestampSigner(options);
-                var authority = new TimestampAuthority(signer, new TestClock(), options);
+                var authority = new TimestampAuthority(signer, new TestClock(), options,
+                    NullLogger<TimestampAuthority>.Instance);
                 var data = "On-prem signing"u8.ToArray();
                 var request = System.Security.Cryptography.Pkcs.Rfc3161TimestampRequest.CreateFromData(
                     data, HashAlgorithmName.SHA256, requestSignerCertificates: true);

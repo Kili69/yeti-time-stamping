@@ -6,6 +6,7 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Yeti.TimeStamping.Tests" />
     <PackageReference Include="Microsoft.Extensions.Logging.Configuration" Version="10.0.0" />
     <PackageReference Include="Microsoft.Extensions.Logging.EventLog" Version="10.0.0" />
   </ItemGroup>

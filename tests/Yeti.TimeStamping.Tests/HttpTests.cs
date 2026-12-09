@@ -1,8 +1,10 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Net;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Security.Cryptography.Pkcs;
+using System.Text.Encodings.Web;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -53,6 +55,15 @@ public sealed class ServerFactory(int permits = 60) : WebApplicationFactory<Prog
         if (address is not null)
             client.DefaultRequestHeaders.Add("X-Test-Client-IP", address);
         return client;
+    }
+
+    public string ReadLog()
+    {
+        var path = Services.GetRequiredService<IConfiguration>()["Logging:File:Path"]
+            ?? throw new InvalidOperationException("The test log path is missing.");
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        using var reader = new StreamReader(stream);
+        return reader.ReadToEnd();
     }
 
     public sealed class TestClientAddressFilter : IStartupFilter
@@ -111,20 +122,48 @@ public sealed class HttpTests
         return content;
     }
 
-    [Fact]
-    public async Task AnonymousTimestampIsBinaryAndValid()
+    [Theory]
+    [InlineData("SHA256", "SHA-256", true)]
+    [InlineData("SHA384", "SHA-384", true)]
+    [InlineData("SHA512", "SHA-512", true)]
+    [InlineData("SHA256", "SHA-256", false)]
+    public async Task AnonymousTimestampIsBinaryAndValid(string algorithm, string algorithmLabel, bool includeCertificate)
     {
         using var factory = new ServerFactory();
         using var client = factory.Client();
         var request = Rfc3161TimestampRequest.CreateFromData("HTTP test"u8.ToArray(),
-            HashAlgorithmName.SHA256, requestSignerCertificates: true);
+            new HashAlgorithmName(algorithm), requestSignerCertificates: includeCertificate);
         using var response = await client.PostAsync("/tsa", Query(request.Encode()));
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("application/timestamp-reply", response.Content.Headers.ContentType!.MediaType);
         Assert.Equal("no-store", response.Headers.CacheControl!.ToString());
         var token = request.ProcessResponse(await response.Content.ReadAsByteArrayAsync(), out _);
-        Assert.True(token.VerifySignatureForData("HTTP test"u8.ToArray(), out _));
+        Assert.True(token.VerifySignatureForData("HTTP test"u8.ToArray(), out _,
+            new System.Security.Cryptography.X509Certificates.X509Certificate2Collection(factory.Signer.Certificate)));
         Assert.Equal(1, factory.Signer.SignatureCount);
+        var issued = Assert.Single(factory.ReadLog().Split(Environment.NewLine),
+            line => line.Contains("[2100]", StringComparison.Ordinal));
+        Assert.Contains("Yeti.TimeStamping.Server.TimestampAuthority[2100] Timestamp response issued.", issued);
+        Assert.Contains($"Hash algorithm: {algorithmLabel};", issued);
+        Assert.Contains($"message imprint: {Convert.ToHexString(request.GetMessageHash().Span)};", issued);
+        var issuanceTime = DateTimeOffset.FromUnixTimeMilliseconds(factory.Clock.Now.ToUnixTimeMilliseconds());
+        Assert.InRange((token.TokenInfo.Timestamp - issuanceTime).Ticks, -1, 1);
+        Assert.Contains($"TSA time (UTC): {issuanceTime.UtcDateTime.ToString("O", CultureInfo.InvariantCulture)}.", issued);
+    }
+
+    [Fact]
+    public void ServerLifecycleHasDedicatedEventIds()
+    {
+        var logs = new RecordingLoggerProvider();
+        using var factory = new ServerFactory();
+        using (var configured = factory.WithWebHostBuilder(builder =>
+            builder.ConfigureLogging(logging => logging.AddProvider(logs))))
+        {
+            using var client = configured.CreateClient();
+            Assert.Single(logs.Logger.Entries, entry => entry.Level == LogLevel.Information && entry.EventId.Id == 2000);
+            Assert.DoesNotContain(logs.Logger.Entries, entry => entry.EventId.Id == 2001);
+        }
+        Assert.Single(logs.Logger.Entries, entry => entry.Level == LogLevel.Information && entry.EventId.Id == 2001);
     }
 
     [Fact]
@@ -144,6 +183,21 @@ public sealed class HttpTests
         Assert.Contains("Version " + typeof(Program).Assembly
             .GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion, home);
         Assert.Contains("<footer", home);
+        Assert.DoesNotContain("class=\"site-background\"", home);
+        Assert.DoesNotContain("class=\"header-logo\"", home);
+        Assert.Contains("class=\"header-clock\"", home);
+        Assert.Contains("id=\"clock-utc\"", home);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/header-logo")).StatusCode);
+        using var theme = await client.GetAsync("/theme.css");
+        Assert.Equal("text/css", theme.Content.Headers.ContentType!.MediaType);
+        Assert.Contains("--bg:#eaf4ff;", await theme.Content.ReadAsStringAsync());
+        Assert.Contains("href=\"#certificate\"", home);
+        Assert.Contains("id=\"policy\"", home);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/images/clock-stamp.svg")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/clock.js")).StatusCode);
+        using var scriptPage = await client.GetAsync("/");
+        Assert.Contains("script-src 'self'", scriptPage.Headers.GetValues("Content-Security-Policy").Single());
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/background-image")).StatusCode);
         Assert.Contains("src=\"/images/yeti-logo.png\"", home);
         Assert.DoesNotContain("privater Schluessel", home);
         using var logo = await client.GetAsync("/images/yeti-logo.png");
@@ -157,6 +211,71 @@ public sealed class HttpTests
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/Admin")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/login")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/denied")).StatusCode);
+    }
+
+    [Theory]
+    [InlineData("de")]
+    [InlineData("en")]
+    public async Task HomeUsesConfiguredPlainTextTitle(string language)
+    {
+        const string title = "Example TSA <script>alert(\"title\")</script> & signing";
+        using var factory = new ServerFactory();
+        using var configured = factory.WithWebHostBuilder(builder =>
+            builder.ConfigureAppConfiguration((_, configuration) =>
+                configuration.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["WebServer:PageTitle"] = title
+                })));
+        using var client = configured.CreateClient();
+        client.DefaultRequestHeaders.AcceptLanguage.ParseAdd(language);
+        var home = await client.GetStringAsync("/");
+        var encoded = HtmlEncoder.Default.Encode(title);
+        Assert.Contains($"<title>{encoded}</title>", home);
+        Assert.Contains($"<h1>{encoded}</h1>", home);
+        Assert.DoesNotContain("<script>", home);
+    }
+
+    [Fact]
+    public async Task BackgroundPublishesOnlyTheConfiguredImageWithoutWeakeningCsp()
+    {
+        var directory = Directory.CreateTempSubdirectory("Yeti.Background.Tests.");
+        try
+        {
+            using var factory = new ServerFactory();
+            using var defaultClient = factory.Client();
+            var image = await defaultClient.GetByteArrayAsync("/images/yeti-logo.png");
+            var path = Path.Combine(directory.FullName, "custom background.png");
+            await File.WriteAllBytesAsync(path, image);
+            await File.WriteAllTextAsync(Path.Combine(directory.FullName, "appsettings.json"), "{\"private\":true}");
+            using var configured = factory.WithWebHostBuilder(builder =>
+                builder.ConfigureAppConfiguration((_, configuration) =>
+                    configuration.AddInMemoryCollection(new Dictionary<string, string?>
+                    {
+                        ["WebServer:BackgroundImagePath"] = path,
+                        ["WebServer:HeaderLogoPath"] = path,
+                        ["WebServer:BackgroundColor"] = "#ffffff"
+                    })));
+            using var client = configured.CreateClient();
+            using var page = await client.GetAsync("/");
+            var home = await page.Content.ReadAsStringAsync();
+            Assert.Contains("class=\"site-background\" src=\"/background-image\" alt=\"\" aria-hidden=\"true\"", home);
+            Assert.Contains("class=\"header-logo\" src=\"/header-logo\"", home);
+            Assert.Contains("color-scheme:light", await client.GetStringAsync("/theme.css"));
+            Assert.Equal(image, await client.GetByteArrayAsync("/header-logo"));
+            Assert.DoesNotContain(directory.FullName, home);
+            var policy = page.Headers.GetValues("Content-Security-Policy").Single();
+            Assert.Contains("img-src 'self'", policy);
+            Assert.Contains("style-src 'self'", policy);
+            Assert.DoesNotContain("'unsafe-inline'", policy);
+            using var background = await client.GetAsync("/background-image?path=appsettings.json");
+            Assert.Equal(HttpStatusCode.OK, background.StatusCode);
+            Assert.Equal("image/png", background.Content.Headers.ContentType!.MediaType);
+            Assert.Equal(image, await background.Content.ReadAsByteArrayAsync());
+            Assert.Equal("nosniff", background.Headers.GetValues("X-Content-Type-Options").Single());
+            Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/appsettings.json")).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/background-image/appsettings.json")).StatusCode);
+        }
+        finally { directory.Delete(recursive: true); }
     }
 
     [Theory]
@@ -217,6 +336,8 @@ public sealed class HttpTests
             Assert.Contains("TSA-Policy und Datenschutz", home);
             Assert.Contains("Seriennummer", home);
             Assert.Contains("https://DEIN-HOST/tsa", home);
+            Assert.Contains("Message-Imprint, Hashalgorithmus und die signierte TSA-UTC-Zeit in Windows-Event 2100", home);
+            Assert.DoesNotContain("weder gespeichert noch protokolliert", home);
             Assert.DoesNotContain("Request timestamps. No user account required.", home);
         }
         else
@@ -225,6 +346,8 @@ public sealed class HttpTests
             Assert.Contains("TSA policy and data protection", home);
             Assert.Contains("Serial number", home);
             Assert.Contains("https://YOUR-HOST/tsa", home);
+            Assert.Contains("message imprint, hash algorithm and signed TSA UTC time in Windows event 2100", home);
+            Assert.DoesNotContain("neither stored nor logged", home);
             Assert.DoesNotContain("Zeitstempel anfordern.", home);
         }
     }
@@ -297,6 +420,7 @@ public sealed class HttpTests
         Assert.Equal(HttpStatusCode.UnsupportedMediaType, invalid.StatusCode);
         using var malformed = await second.PostAsync("/tsa", Query([1, 2, 3]));
         Assert.Equal(HttpStatusCode.OK, malformed.StatusCode);
+        Assert.DoesNotContain("[2100]", factory.ReadLog());
         Assert.Equal(HttpStatusCode.OK, (await third.PostAsync("/tsa", Query())).StatusCode);
         Assert.Equal(1, factory.Signer.SignatureCount);
     }
@@ -311,6 +435,9 @@ public sealed class HttpTests
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal(TimestampAuthority.Reject(25, "Timestamp signing is unavailable."),
             await response.Content.ReadAsByteArrayAsync());
+        var log = factory.ReadLog();
+        Assert.Contains("[2205] Timestamp signing failed.", log);
+        Assert.DoesNotContain("[2100]", log);
     }
 
     [Fact]

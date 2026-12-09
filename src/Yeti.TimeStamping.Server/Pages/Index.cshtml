@@ -7,17 +7,48 @@
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>yeti-time-stamping</title>
+    <title>@Model.PageTitle</title>
+    <link rel="stylesheet" href="/theme.css" />
     <link rel="stylesheet" href="/site.css" />
+    <script src="/clock.js" defer></script>
 </head>
 <body>
+@if (Model.HasBackgroundImage)
+{
+    <img class="site-background" src="/background-image" alt="" aria-hidden="true" />
+}
+<header class="site-header">
+    <div class="header-inner">
+        <img class="header-clock" src="/images/clock.svg" alt="" aria-hidden="true" width="56" height="56" />
+        <div class="header-title">
+            <p class="eyebrow">RFC 3161 / RFC 5816</p>
+            <h1>@Model.PageTitle</h1>
+        </div>
+        @if (Model.HasHeaderLogo)
+        {
+            <img class="header-logo" src="/header-logo" alt="" />
+        }
+        <img class="header-stamp" src="/images/clock-stamp.svg" alt="" aria-hidden="true" width="104" height="88" />
+    </div>
+</header>
+<nav class="site-nav" aria-label="@Text["NavigationLabel"]">
+    <ul>
+        <li><a href="#about">@Text["NavAbout"]</a></li>
+        <li><a href="#certificate">@Text["CertificateInformation"]</a></li>
+        <li><a href="#interface">@Text["RfcInterface"]</a></li>
+        <li><a href="#policy">@Text["PolicyAndPrivacy"]</a></li>
+    </ul>
+</nav>
+<div class="layout">
 <main>
-    <p class="eyebrow">RFC 3161 / RFC 5816</p>
-    <h1>yeti-time-stamping</h1>
-    <p class="lead">@Text["Lead"]</p>
-    <section>
-        <h2>@Text["CertificateAndInterface"]</h2>
-        <h3>@Text["CertificateInformation"]</h3>
+    <section class="hero" id="about">
+        <p class="lead">@Text["Lead"]</p>
+        <h2>@Text["AboutTitle"]</h2>
+        <p>@Text["AboutDescription"]</p>
+        <p class="badge-line"><span class="badge">@Text["RfcCompliant"]</span></p>
+    </section>
+    <section id="certificate">
+        <h2>@Text["CertificateInformation"]</h2>
         @if (Model.Certificate is { } certificate)
         {
             <dl>
@@ -36,7 +67,9 @@
         {
             <p role="status">@Text["CertificateUnavailable"]</p>
         }
-        <h3>@Text["RfcInterface"]</h3>
+    </section>
+    <section id="interface">
+        <h2>@Text["RfcInterface"]</h2>
         <p>@Text["RequestInstructionsPrefix"] <code>POST /tsa</code>.
             @Text["RequestInstructionsSuffix"]</p>
         <dl>
@@ -56,9 +89,8 @@ openssl ts -verify -queryfile request.tsq -in response.tsr -CAfile root-ca.pem -
 signtool verify /pa /v @Text["ScriptPlaceholder"]</pre>
         <p>@Text["IssuanceRequirements"]</p>
     </section>
-    <section>
+    <section id="policy">
         <h2>@Text["PolicyAndPrivacy"]</h2>
-        <p>@Text["TsaDescription"]</p>
         @if (!string.IsNullOrWhiteSpace(Model.PolicyOid))
         {
             <p>@Text["PolicyPrefix"] <code>@Model.PolicyOid</code>@Text["PolicySuffix"]</p>
@@ -70,6 +102,18 @@ signtool verify /pa /v @Text["ScriptPlaceholder"]</pre>
         <p>@Text["PrivacyDescription"]</p>
     </section>
 </main>
+<aside class="clock-panel" aria-label="@Text["ClockTitle"]">
+    <div class="clock-card">
+        <h2>@Text["ClockTitle"]</h2>
+        <p class="clock-label">UTC</p>
+        <time class="clock-time" id="clock-utc">--:--:--</time>
+        <p class="clock-date" id="clock-utc-date"></p>
+        <p class="clock-label">@Text["ClockLocal"] <span id="clock-zone"></span></p>
+        <time class="clock-time" id="clock-local">--:--:--</time>
+        <p class="clock-date" id="clock-local-date"></p>
+    </div>
+</aside>
+</div>
 <footer class="site-footer">
     <img class="footer-logo" src="/images/yeti-logo.png" alt="@Text["LogoAlt"]" width="96" height="96" />
     <div>

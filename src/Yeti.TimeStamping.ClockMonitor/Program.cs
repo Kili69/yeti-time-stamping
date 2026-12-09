@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -8,16 +9,27 @@ namespace Yeti.TimeStamping.ClockMonitor;
 
 internal static class Program
 {
-    public static async Task Main(string[] args)
+    public static async Task<int> Main(string[] args)
     {
+        var checkSources = args is ["--check-sources"];
         var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
         {
-            Args = args,
+            Args = checkSources ? [] : args,
             ContentRootPath = AppContext.BaseDirectory
         });
         builder.Configuration.Sources.Clear();
         builder.Configuration.SetBasePath(AppContext.BaseDirectory)
-            .AddJsonFile("appsettings.json", optional: false, reloadOnChange: false);
+            .AddJsonFile(ServiceConfiguration.ResolvePath("ClockMonitor", AppContext.BaseDirectory,
+                AppContext.BaseDirectory, WindowsServiceHelpers.IsWindowsService()),
+                optional: false, reloadOnChange: false);
+        if (checkSources)
+        {
+            var settings = builder.Configuration.GetSection(ClockMonitorOptions.Section).Get<ClockMonitorOptions>()
+                ?? throw new InvalidOperationException("Missing ClockMonitor configuration.");
+            var results = await ClockSourceDiagnostics.CheckAsync(settings, CancellationToken.None);
+            Console.WriteLine(JsonSerializer.Serialize(results));
+            return 0;
+        }
         builder.Services.AddWindowsService(options => options.ServiceName = "Yeti.TimeStamping.ClockMonitor");
         builder.Logging.AddYetiServiceLogging(builder.Configuration, "Yeti.TimeStamping.ClockMonitor",
             WindowsServiceHelpers.IsWindowsService());
@@ -43,5 +55,6 @@ internal static class Program
         await host.RunAsync();
         if (worker.ExecuteTask is { IsFaulted: true } failedTask)
             await failedTask;
+        return 0;
     }
 }

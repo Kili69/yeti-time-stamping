@@ -9,18 +9,18 @@ public sealed class ClockMonitorOptions
     public int MinimumSources { get; set; } = 2;
     public int MinimumNtsSources { get; set; } = 0;
     public string AttestationPath { get; set; } = "";
-    public int IntervalSeconds { get; set; } = 15;
+    public int IntervalSeconds { get; set; } = 60;
     public int TimeoutSeconds { get; set; } = 3;
     public double MaximumClockOffsetMilliseconds { get; set; } = 500;
-    public double MaximumRoundTripMilliseconds { get; set; } = 100;
-    public double MaximumRootDistanceMilliseconds { get; set; } = 100;
+    public double MaximumRoundTripMilliseconds { get; set; } = 500;
+    public double MaximumRootDistanceMilliseconds { get; set; } = 500;
 
     public static bool IsValid(ClockMonitorOptions options) =>
         HasValidSources(options) &&
         Path.IsPathFullyQualified(options.AttestationPath) &&
         !options.AttestationPath.StartsWith(@"\\", StringComparison.Ordinal) &&
         !string.IsNullOrWhiteSpace(Path.GetFileName(options.AttestationPath)) &&
-        options.IntervalSeconds is >= 5 and <= 30 &&
+        options.IntervalSeconds is >= 5 and <= 1800 &&
         options.TimeoutSeconds is >= 1 and <= 10 &&
         options.TimeoutSeconds < options.IntervalSeconds &&
         double.IsFinite(options.MaximumClockOffsetMilliseconds) &&

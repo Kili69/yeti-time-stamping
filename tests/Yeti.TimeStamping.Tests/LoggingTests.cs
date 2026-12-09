@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.Versioning;
 using System.Text;
 using Microsoft.Extensions.Configuration;
@@ -42,16 +43,23 @@ public sealed class LoggingTests : IDisposable
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void ApplicationLogReceivesInformationAndHigherOnlyInWindowsServices(bool windowsService)
+    [InlineData(true, "Yeti.TimeStamping.ClockMonitor", "test")]
+    [InlineData(false, "Yeti.TimeStamping.ClockMonitor", "test")]
+    [InlineData(true, "Yeti.TimeStamping.ClockMonitor", "Microsoft.Hosting.Lifetime")]
+    [InlineData(false, "Yeti.TimeStamping.ClockMonitor", "Microsoft.Hosting.Lifetime")]
+    [InlineData(true, "Yeti.TimeStamping.Server", "Microsoft.Hosting.Lifetime")]
+    [InlineData(true, "Yeti.TimeStamping.Server", "Microsoft.AspNetCore.Hosting.Diagnostics")]
+    [InlineData(true, "Yeti.TimeStamping.Server", "System.Net.Http.HttpClient")]
+    [InlineData(true, "Yeti.TimeStamping.Server", "Program")]
+    public void ApplicationLogReceivesServiceEventsWithoutDuplicateMonitorLifetimeInformation(
+        bool windowsService, string serviceName, string category)
     {
         if (OperatingSystem.IsWindows())
-            AssertApplicationLogLevels(windowsService);
+            AssertApplicationLogLevels(windowsService, serviceName, category);
     }
 
     [SupportedOSPlatform("windows")]
-    private void AssertApplicationLogLevels(bool windowsService)
+    private void AssertApplicationLogLevels(bool windowsService, string serviceName, string category)
     {
         var observed = new List<LogLevel>();
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
@@ -63,11 +71,15 @@ public sealed class LoggingTests : IDisposable
         using var factory = LoggerFactory.Create(logging =>
         {
             logging.AddConfiguration(configuration.GetSection("Logging"));
-            logging.AddYetiServiceLogging(configuration, "Yeti.TimeStamping.ClockMonitor", windowsService);
+            logging.AddEventLog();
+            logging.AddYetiServiceLogging(configuration, serviceName, windowsService);
+            Assert.DoesNotContain(logging.Services, service =>
+                service.ServiceType == typeof(ILoggerProvider) &&
+                service.ImplementationType == typeof(EventLogLoggerProvider));
             logging.Services.Configure<EventLogSettings>(settings =>
             {
                 Assert.Equal("Application", settings.LogName);
-                Assert.Equal("Yeti.TimeStamping.ClockMonitor", settings.SourceName);
+                Assert.Equal(serviceName, settings.SourceName);
                 settings.Filter = (_, level) =>
                 {
                     observed.Add(level);
@@ -75,12 +87,91 @@ public sealed class LoggingTests : IDisposable
                 };
             });
         });
-        var logger = factory.CreateLogger("test");
+        var logger = factory.CreateLogger(category);
         foreach (var level in Enum.GetValues<LogLevel>())
             logger.Log(level, "message-{Level}", level);
-        Assert.Equal(windowsService
-            ? [LogLevel.Information, LogLevel.Warning, LogLevel.Error, LogLevel.Critical]
-            : Array.Empty<LogLevel>(), observed);
+        var expected = new List<LogLevel>();
+        if (windowsService)
+        {
+            if (!category.StartsWith("Microsoft.", StringComparison.Ordinal) &&
+                !category.StartsWith("System.", StringComparison.Ordinal))
+                expected.Add(LogLevel.Information);
+            expected.AddRange([LogLevel.Warning, LogLevel.Error, LogLevel.Critical]);
+        }
+        Assert.Equal(expected, observed);
+        Assert.Contains("message-Information", Encoding.UTF8.GetString(ReadShared(LogPath)));
+    }
+
+    [Fact]
+    public void ApplicationLogUsesOnlyTheMessageAndExceptionWhilePreservingEventMetadata()
+    {
+        if (OperatingSystem.IsWindows())
+            AssertCompactApplicationLog();
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static void AssertCompactApplicationLog()
+    {
+        var entries = new List<(string Source, string Message, EventLogEntryType Type, int Id)>();
+        using var provider = new CompactEventLogLoggerProvider(
+            new EventLogSettings { SourceName = "Yeti.TimeStamping.Server" },
+            (source, message, type, id) => entries.Add((source, message, type, id)));
+        var logger = provider.CreateLogger("Program");
+        using var scope = logger.BeginScope("RequestPath: /tsa; TraceId: test-trace");
+        logger.LogInformation(new EventId(2100), "Timestamp response issued. TSA time (UTC): {Time}", "2026-12-09T16:50:47.005Z");
+        var issued = Assert.Single(entries);
+        Assert.Equal("Yeti.TimeStamping.Server", issued.Source);
+        Assert.Equal(2100, issued.Id);
+        Assert.Equal(EventLogEntryType.Information, issued.Type);
+        Assert.Equal("Timestamp response issued. TSA time (UTC): 2026-12-09T16:50:47.005Z", issued.Message);
+        var exception = new InvalidOperationException("test failure");
+        logger.LogError(new EventId(2205), exception, "Timestamp signing failed.");
+        Assert.Equal(2205, entries[1].Id);
+        Assert.Equal(EventLogEntryType.Error, entries[1].Type);
+        Assert.Equal($"Timestamp signing failed.{Environment.NewLine}{exception}", entries[1].Message);
+    }
+
+    [Fact]
+    public void ApplicationLogSplitsOversizedUnicodeWithoutLosingCharactersOrEventMetadata()
+    {
+        if (OperatingSystem.IsWindows())
+            AssertOversizedApplicationLog();
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static void AssertOversizedApplicationLog()
+    {
+        var parts = new List<string>();
+        using var provider = new CompactEventLogLoggerProvider(
+            new EventLogSettings { SourceName = "Yeti.TimeStamping.Server" },
+            (_, message, type, id) =>
+            {
+                Assert.Equal(EventLogEntryType.Warning, type);
+                Assert.Equal(2204, id);
+                Assert.InRange(message.Length, 1, 31839);
+                Assert.False(char.IsHighSurrogate(message[^1]));
+                parts.Add(message);
+            });
+        var text = new string('x', 31838) + char.ConvertFromUtf32(0x1F9CA) + new string('y', 31840);
+        provider.CreateLogger("test").LogWarning(new EventId(2204), "{Message}", text);
+        Assert.Equal(3, parts.Count);
+        Assert.Equal(text, string.Concat(parts));
+    }
+
+    [Fact]
+    public void ApplicationLogWriteFailuresPropagate()
+    {
+        if (OperatingSystem.IsWindows())
+            AssertApplicationLogWriteFailure();
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static void AssertApplicationLogWriteFailure()
+    {
+        using var provider = new CompactEventLogLoggerProvider(
+            new EventLogSettings { SourceName = "Yeti.TimeStamping.Server" },
+            (_, _, _, _) => throw new IOException("event log unavailable"));
+        Assert.Throws<IOException>(() => provider.CreateLogger("test").LogError("failure"));
     }
 
     [Theory]

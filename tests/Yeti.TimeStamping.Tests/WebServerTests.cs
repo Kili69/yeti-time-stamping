@@ -38,6 +38,62 @@ public sealed class WebServerTests
     public void WebPortValidationEnforcesTcpPortRange(int port, bool valid) =>
         Assert.Equal(valid, WebServerOptions.IsValid(new WebServerOptions { Port = port }));
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("  ")]
+    public void EmptyPageTitleIsRejected(string title) =>
+        Assert.False(WebServerOptions.IsValid(new() { PageTitle = title }));
+
+    [Theory]
+    [InlineData("relative.png")]
+    [InlineData(@"\\server\share\background.png")]
+    [InlineData("https://images.example.test/background.png")]
+    public void BackgroundImageMustUseAnAbsoluteLocalPath(string path) =>
+        Assert.False(WebServerOptions.IsValid(new() { BackgroundImagePath = path }));
+
+    [Fact]
+    public void BackgroundImageMustExistAndMustNotPublishConfigurationFiles()
+    {
+        var directory = Directory.CreateTempSubdirectory("Yeti.Background.Options.Tests.");
+        try
+        {
+            var configuration = Path.Combine(directory.FullName, "appsettings.json");
+            File.WriteAllText(configuration, "{\"private\":true}");
+            Assert.False(WebServerOptions.IsValid(new() { BackgroundImagePath = configuration }));
+            Assert.False(WebServerOptions.IsValid(new()
+            {
+                BackgroundImagePath = Path.Combine(directory.FullName, "missing.png")
+            }));
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [Theory]
+    [InlineData("relative.png")]
+    [InlineData(@"\\server\share\logo.png")]
+    public void HeaderLogoMustUseAnAbsoluteLocalPath(string path) =>
+        Assert.False(WebServerOptions.IsValid(new() { HeaderLogoPath = path }));
+
+    [Theory]
+    [InlineData("red")]
+    [InlineData("#12345")]
+    [InlineData("#fff;} body{display:none")]
+    [InlineData("")]
+    public void BackgroundColorMustBeHex(string color) =>
+        Assert.False(WebServerOptions.IsValid(new() { BackgroundColor = color }));
+
+    [Theory]
+    [InlineData("#101927", "color-scheme:dark")]
+    [InlineData("#eaf4ff", "color-scheme:light")]
+    [InlineData("#fff", "color-scheme:light")]
+    [InlineData("#E8EEF4", "color-scheme:light")]
+    public void ThemeUsesConfiguredColorAndMatchingPalette(string color, string scheme)
+    {
+        var css = new WebServerOptions { BackgroundColor = color }.ToThemeCss();
+        Assert.Contains($"--bg:{color};", css);
+        Assert.Contains(scheme, css);
+    }
+
     [Fact]
     public void HttpsIsRequiredUnlessHttpIsExplicitlyConfigured()
     {

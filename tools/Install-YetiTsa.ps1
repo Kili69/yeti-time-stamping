@@ -10,11 +10,17 @@ The package directory must contain Server and ClockMonitor subdirectories with
 their published files. New installations with -NonInteractive require -PolicyOid;
 all other parameters are optional and use the documented defaults when omitted.
 Installation prerequisites still apply.
+Active configuration is stored in DataDirectory\Config\Server and
+DataDirectory\Config\ClockMonitor, not beside the installed executables.
 
 Checks administrator rights, certificates, destination paths, ports and package
 contents before copying programs, writing both appsettings.json files, registering
-services and configuring service-specific permissions. Starts the monitor first,
-then starts and verifies the TSA server after a successful clock measurement.
+services and configuring service-specific permissions. New installations check
+NTP/NTS protocol responses without applying RTT, offset or uncertainty limits,
+then start the monitor and verify the TSA listener and certificate access.
+Unavailable/invalid sources or exceeded measurement limits produce warnings,
+not removal of the new installation. Issuance remains blocked until the monitor
+obtains a valid measurement and source quorum within its configured limits.
 
 Reads certificates only from LocalMachine\My. TSA candidates must also have a
 valid chain trusted by the machine, including revocation checks. The script does
@@ -54,7 +60,7 @@ package and suitable accessible certificates are still required.
 Use -NonInteractive to disable prompts; -PolicyOid is required only for new installations.
 .PARAMETER NtpServer
 Optional list of NTP source DNS names or IP addresses.
-Default: ptbtime1.ptb.de, ptbtime2.ptb.de, ptbtime3.ptb.de, ptbtime4.ptb.de.
+Default: time.windows.com, time.nist.gov, in that order.
 Use -NtpServer @() for NTS only. Interactive input is comma-separated;
 '-' disables NTP sources. The monitor does not set the system clock.
 .PARAMETER NtpPort
@@ -62,7 +68,7 @@ Optional NTP source UDP port, 1 through 65535; default: 123.
 Requested interactively and written to the monitor configuration.
 .PARAMETER NtsServer
 Optional list of NTS-KE source DNS names or IP addresses.
-Default: ptbtime1.ptb.de, ptbtime2.ptb.de, ptbtime3.ptb.de, ptbtime4.ptb.de.
+Default: time.cloudflare.com, nts.netnod.se, in that order.
 Interactive input is comma-separated; '-' disables NTS sources. NTP and NTS
 measurements run in parallel. The NTS-KE server selects the authenticated NTP endpoint.
 .PARAMETER NtsPort
@@ -74,14 +80,17 @@ Optional minimum number of authenticated NTS sources; default: 0 (not required).
 A single NTP server without NTS retains single-source operation.
 .PARAMETER InstallDirectory
 Optional local installation directory; default: %ProgramFiles%\yeti-time-stamping.
-Contains Server and ClockMonitor after installation. Requested interactively.
+Contains Server, ClockMonitor and a protected configuration-directory.txt locator.
+Requested interactively.
 New installations require a new directory. Drive roots and paths through
 junctions are never allowed.
 Updates discover the path from the services; an explicit value must match.
 .PARAMETER DataDirectory
 New local data directory; default: %ProgramData%\yeti-time-stamping.
 Only the monitor writes clock-attestation.json; the server has read-only access.
-Also contains the default, separately protected log subdirectories.
+Also contains protected per-service configuration under Config and the default,
+separately protected log subdirectories. Only administrators/SYSTEM change configuration;
+each service reads only its own configuration.
 Must not overlap the installation directory.
 .PARAMETER ProgramDirectory
 Optional published package source directory containing Server and ClockMonitor.
@@ -142,6 +151,7 @@ Completely removes the installation without prompting; retains certificates and 
 Supports Windows PowerShell 5.1 and PowerShell 7. Run as administrator.
 The monitor needs DNS/UDP-NTP access; NTS also requires TCP access to NTS-KE
 servers and trust in their TLS certificates.
+The default Netnod NTS source also requires outbound UDP port 4123.
 Installation and updates configure service descriptions and an inbound Windows
 Firewall TCP allow rule for the TSA executable/service and configured port on
 all profiles. Domain policy and upstream firewalls can still block connections.
@@ -150,7 +160,9 @@ TSA chain validation requires access to the relevant CRL/OCSP
 endpoints when revocation information is not cached.
 
 Updates fully replace both program directories while preserving appsettings.json
-byte-for-byte. Configuration-changing parameters are not allowed during updates.
+byte-for-byte. Existing executable-directory configurations are migrated once to
+the data directory under Config. An existing migration target is never overwritten.
+Configuration-changing parameters are not allowed during updates.
 Partial installations or inconsistent service paths are rejected for updates.
 Uninstall also supports a remaining single service; installed configuration is required.
 Legacy TimeStamping.Server and TimeStamping.ClockMonitor services are rejected;
@@ -168,9 +180,9 @@ param(
     [string]$TlsCertificateThumbprint,
     [switch]$NonInteractive,
     [switch]$Uninstall,
-    [string[]]$NtpServer = @('ptbtime1.ptb.de', 'ptbtime2.ptb.de', 'ptbtime3.ptb.de', 'ptbtime4.ptb.de'),
+    [string[]]$NtpServer = @('time.windows.com', 'time.nist.gov'),
     [ValidateRange(1, 65535)][int]$NtpPort = 123,
-    [string[]]$NtsServer = @('ptbtime1.ptb.de', 'ptbtime2.ptb.de', 'ptbtime3.ptb.de', 'ptbtime4.ptb.de'),
+    [string[]]$NtsServer = @('time.cloudflare.com', 'nts.netnod.se'),
     [ValidateRange(1, 65535)][int]$NtsPort = 4460,
     [ValidateRange(1, 16)][int]$MinimumSources = 2,
     [ValidateRange(0, 16)][int]$MinimumNtsSources = 0,
@@ -628,6 +640,57 @@ function Set-YetiDirectoryAcl {
     Set-Acl -LiteralPath $Path -AclObject $acl
 }
 
+function Get-YetiConfigurationPaths {
+    param([string]$Directory)
+    if ($Directory -notmatch '^[A-Za-z]:\\') { throw 'Configuration directory must be an absolute local path.' }
+    $directory = Get-YetiDestination $Directory -AllowExisting:(Test-Path -LiteralPath $Directory)
+    $paths = @{ Root = $directory }
+    foreach ($component in @('Server', 'ClockMonitor')) {
+        $parent = Join-Path $directory $component
+        Get-YetiDestination $parent -AllowExisting:(Test-Path -LiteralPath $parent) | Out-Null
+        $path = Join-Path $parent 'appsettings.json'
+        if (Test-Path -LiteralPath $path) {
+            $item = Get-Item -LiteralPath $path -Force
+            if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+                throw "Configuration files must not be directories or symbolic links: $path"
+            }
+        }
+        $paths[$component] = $path
+    }
+    return $paths
+}
+
+function Get-YetiInstalledConfigurationPaths {
+    param([string]$Directory)
+    $locator = Join-Path $Directory 'configuration-directory.txt'
+    if (Test-Path -LiteralPath $locator) {
+        $item = Get-Item -LiteralPath $locator -Force
+        if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+            throw 'The configuration directory locator must be a regular file.'
+        }
+        return Get-YetiConfigurationPaths ([IO.File]::ReadAllText($locator).Trim())
+    }
+    return Get-YetiConfigurationPaths $Directory
+}
+
+function Initialize-YetiConfigurationDirectories {
+    param([hashtable]$Paths, [string]$ServerSid, [string]$MonitorSid)
+    if ([string]::IsNullOrEmpty($ServerSid)) { $ServerSid = (Get-YetiServiceSid 'Yeti.TimeStamping.Server').Value }
+    if ([string]::IsNullOrEmpty($MonitorSid)) { $MonitorSid = (Get-YetiServiceSid 'Yeti.TimeStamping.ClockMonitor').Value }
+    $readers = @{
+        $ServerSid = [Security.AccessControl.FileSystemRights]::ReadAndExecute
+        $MonitorSid = [Security.AccessControl.FileSystemRights]::ReadAndExecute
+    }
+    [IO.Directory]::CreateDirectory($Paths.Root) | Out-Null
+    Set-YetiDirectoryAcl $Paths.Root $readers
+    foreach ($component in @('Server', 'ClockMonitor')) {
+        $parent = Split-Path $Paths[$component] -Parent
+        [IO.Directory]::CreateDirectory($parent) | Out-Null
+        $sid = if ($component -eq 'Server') { $ServerSid } else { $MonitorSid }
+        Set-YetiDirectoryAcl $parent @{ $sid = [Security.AccessControl.FileSystemRights]::ReadAndExecute }
+    }
+}
+
 function Get-YetiClockSettings {
     <#
     .SYNOPSIS
@@ -679,7 +742,8 @@ function Get-YetiLogDirectories {
     .SYNOPSIS
     Validates separate local log directories without changing files or ACLs.
     #>
-    param($Server, $Monitor, [string]$InstallDirectory, [string]$DataDirectory, [string]$PackageDirectory)
+    param($Server, $Monitor, [string]$InstallDirectory, [string]$DataDirectory, [string]$PackageDirectory,
+        [string]$ConfigurationDirectory)
     $directories = @{}
     foreach ($component in @('Server', 'ClockMonitor')) {
         $configuration = if ($component -eq 'Server') { $Server } else { $Monitor }
@@ -694,7 +758,8 @@ function Get-YetiLogDirectories {
         $path = [IO.Path]::GetFullPath($path)
         $parent = Split-Path $path -Parent
         $parent = Get-YetiDestination $parent -AllowExisting:(Test-Path -LiteralPath $parent)
-        foreach ($protected in @($InstallDirectory, $DataDirectory, $PackageDirectory)) {
+        foreach ($protected in @($InstallDirectory, $DataDirectory, $PackageDirectory, $ConfigurationDirectory) |
+            Where-Object { -not [string]::IsNullOrWhiteSpace($_) }) {
             if ($parent -eq $protected -or $protected.StartsWith($parent + '\', [StringComparison]::OrdinalIgnoreCase) -or
                 ($protected -ne $DataDirectory -and $parent.StartsWith($protected + '\', [StringComparison]::OrdinalIgnoreCase))) {
                 throw 'Log directories must be dedicated, outside program/package directories and below or separate from the attestation directory.'
@@ -928,13 +993,18 @@ function Set-YetiServiceIntegration {
     }
 }
 
-function Get-YetiServerSid {
+function Get-YetiServiceSid {
     # Service SIDs are SHA-1 hashes of the uppercase UTF-16 service name, even after service removal.
+    param([string]$Name)
     $sha1 = [Security.Cryptography.SHA1]::Create()
-    try { $hash = $sha1.ComputeHash([Text.Encoding]::Unicode.GetBytes('YETI.TIMESTAMPING.SERVER')) }
+    try { $hash = $sha1.ComputeHash([Text.Encoding]::Unicode.GetBytes($Name.ToUpperInvariant())) }
     finally { $sha1.Dispose() }
     $parts = for ($offset = 0; $offset -lt 20; $offset += 4) { [BitConverter]::ToUInt32($hash, $offset) }
     return [Security.Principal.SecurityIdentifier]::new('S-1-5-80-' + ($parts -join '-'))
+}
+
+function Get-YetiServerSid {
+    return Get-YetiServiceSid 'Yeti.TimeStamping.Server'
 }
 
 function Get-YetiUninstallKeyPaths {
@@ -1020,8 +1090,9 @@ function Invoke-YetiTsaUninstall {
     foreach ($component in @('Server', 'ClockMonitor')) {
         Get-YetiDestination (Join-Path $directory $component) -AllowExisting | Out-Null
     }
-    $server = Get-Content -LiteralPath (Join-Path $directory 'Server\appsettings.json') -Raw | ConvertFrom-Json
-    $monitor = Get-Content -LiteralPath (Join-Path $directory 'ClockMonitor\appsettings.json') -Raw | ConvertFrom-Json
+    $configurationPaths = Get-YetiInstalledConfigurationPaths $directory
+    $server = Get-Content -LiteralPath $configurationPaths.Server -Raw | ConvertFrom-Json
+    $monitor = Get-Content -LiteralPath $configurationPaths.ClockMonitor -Raw | ConvertFrom-Json
     $attestation = [Environment]::ExpandEnvironmentVariables([string]$server.Timestamping.ClockAttestationPath)
     if ($attestation -notmatch '^[A-Za-z]:\\' -or
         $attestation -ne [Environment]::ExpandEnvironmentVariables([string]$monitor.ClockMonitor.AttestationPath) -or
@@ -1034,8 +1105,8 @@ function Invoke-YetiTsaUninstall {
         throw 'Installation and writable data directories must be separate.'
     }
     $logs = Get-YetiLogDirectories -Server $server -Monitor $monitor -InstallDirectory $directory `
-        -DataDirectory $data -PackageDirectory $PSScriptRoot
-    $paths = @(@($logs.Server, $logs.ClockMonitor, $data, $directory) | Select-Object -Unique)
+        -DataDirectory $data -PackageDirectory $PSScriptRoot -ConfigurationDirectory $configurationPaths.Root
+    $paths = @(@($logs.Server, $logs.ClockMonitor, $configurationPaths.Root, $data, $directory) | Select-Object -Unique)
     foreach ($path in $paths) { Assert-YetiRemovalDirectory $path }
     $keyPaths = @(Get-YetiUninstallKeyPaths $server | Select-Object -Unique)
     $serverSid = Get-YetiServerSid
@@ -1074,6 +1145,37 @@ function Invoke-YetiTsaUninstall {
         }
     }
     Write-Host 'Uninstalled both Yeti services and removed installation artifacts. Certificates and private keys were retained.'
+}
+
+function Write-YetiClockSourceChecks {
+    <#
+    .SYNOPSIS
+    Reports protocol validity separately from runtime measurement acceptance.
+    #>
+    param([object[]]$Checks, [string]$ConfigurationPath)
+    if ($Checks.Count -eq 0) { throw 'Clock-source diagnostics returned no results.' }
+    foreach ($check in $Checks) {
+        if ($null -eq $check.Source -or $check.Source.Protocol -notin @('ntp', 'nts') -or
+            [string]::IsNullOrWhiteSpace($check.Source.Server) -or
+            $check.Source.EffectivePort -lt 1 -or $check.Source.EffectivePort -gt 65535) {
+            throw 'Clock-source diagnostics returned an invalid source result.'
+        }
+        $source = "$($check.Source.Protocol) $($check.Source.Server):$($check.Source.EffectivePort)"
+        if ($null -eq $check.Measurement) {
+            if ([string]::IsNullOrWhiteSpace($check.Error)) { throw "Missing source diagnostic error: $source" }
+            Write-Warning "$source is invalid or unreachable: $($check.Error) Installation will continue. Correct the NTP/NTS sources in '$ConfigurationPath'."
+            continue
+        }
+        if ($null -eq $check.Measurement.RoundTripMilliseconds -or $null -eq $check.WithinLimits) {
+            throw "Incomplete measurement diagnostic: $source"
+        }
+        if (-not $check.WithinLimits) {
+            Write-Warning "$source returned a valid protocol response, but not an acceptable runtime measurement: $($check.Error) Installation will continue. Adjust the time sources in '$ConfigurationPath' to meet RTT and other measurement limits."
+        }
+        else {
+            Write-Host "Valid source: $source; RTT $($check.Measurement.RoundTripMilliseconds) ms; offset $($check.Measurement.OffsetMilliseconds) ms."
+        }
+    }
 }
 
 function Wait-YetiAttestation {
@@ -1215,17 +1317,28 @@ function Start-YetiServices {
     <#
     .SYNOPSIS
     Starts the monitor and server with a fresh attestation and a local web check.
+    .PARAMETER SkipClockReadiness
+    For new installations only: retain services without waiting for attestation.
+    Runtime measurement limits and fail-closed timestamp issuance are unchanged.
     #>
     param($Server, [System.Security.Cryptography.X509Certificates.X509Certificate2]$TlsCertificate,
-        [string[]]$Names = @('Yeti.TimeStamping.ClockMonitor', 'Yeti.TimeStamping.Server'))
+        [string[]]$Names = @('Yeti.TimeStamping.ClockMonitor', 'Yeti.TimeStamping.Server'),
+        [switch]$SkipClockReadiness)
     $notBefore = [DateTimeOffset]::UtcNow
     if ('Yeti.TimeStamping.ClockMonitor' -in $Names) {
         Start-Service -Name 'Yeti.TimeStamping.ClockMonitor'
         (Get-Service -Name 'Yeti.TimeStamping.ClockMonitor').WaitForStatus('Running', [TimeSpan]::FromSeconds(30))
     }
     if ('Yeti.TimeStamping.Server' -notin $Names) { return }
-    Wait-YetiAttestation $Server.Timestamping.ClockAttestationPath $Server.Timestamping.ClockAttestationMaxAgeSeconds `
-        $Server.Timestamping.MaximumClockOffsetMilliseconds -NotBefore $notBefore
+    if ($SkipClockReadiness) {
+        Write-Warning ('Clock readiness is not an installation prerequisite. Source diagnostics ignore RTT, offset and uncertainty limits. ' +
+            'The services will remain installed, but timestamp issuance stays blocked until the monitor meets its configured limits and source quorum. ' +
+            'Review the NTP/NTS sources in the data directory under Config\ClockMonitor\appsettings.json to meet RTT limits.')
+    }
+    else {
+        Wait-YetiAttestation $Server.Timestamping.ClockAttestationPath $Server.Timestamping.ClockAttestationMaxAgeSeconds `
+            $Server.Timestamping.MaximumClockOffsetMilliseconds -NotBefore $notBefore
+    }
     Start-Service -Name 'Yeti.TimeStamping.Server'
     (Get-Service -Name 'Yeti.TimeStamping.Server').WaitForStatus('Running', [TimeSpan]::FromSeconds(30))
     $probeHost = @($Server.AllowedHosts.Split(';') | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })[0].Trim()
@@ -1262,8 +1375,9 @@ function Invoke-YetiTsaUpdate {
     foreach ($component in @('Server', 'ClockMonitor')) {
         Get-YetiDestination (Join-Path $directory $component) -AllowExisting | Out-Null
     }
-    $server = Get-Content -LiteralPath (Join-Path $directory 'Server\appsettings.json') -Raw | ConvertFrom-Json
-    $monitor = Get-Content -LiteralPath (Join-Path $directory 'ClockMonitor\appsettings.json') -Raw | ConvertFrom-Json
+    $configurationPaths = Get-YetiInstalledConfigurationPaths $directory
+    $server = Get-Content -LiteralPath $configurationPaths.Server -Raw | ConvertFrom-Json
+    $monitor = Get-Content -LiteralPath $configurationPaths.ClockMonitor -Raw | ConvertFrom-Json
     if ($server.Timestamping.CertificateStoreName -ne 'My' -or
         $server.Timestamping.CertificateStoreLocation -ne 'LocalMachine' -or
         [string]::IsNullOrWhiteSpace($server.Timestamping.CertificateThumbprint) -or
@@ -1286,7 +1400,7 @@ function Invoke-YetiTsaUpdate {
         }
     }
     $logDirectories = Get-YetiLogDirectories -Server $server -Monitor $monitor -InstallDirectory $directory `
-        -DataDirectory $data -PackageDirectory $package
+        -DataDirectory $data -PackageDirectory $package -ConfigurationDirectory $configurationPaths.Root
     $store = [Security.Cryptography.X509Certificates.X509Store]::new('My', [Security.Cryptography.X509Certificates.StoreLocation]::LocalMachine)
     $store.Open([Security.Cryptography.X509Certificates.OpenFlags]::ReadOnly)
     $certificates = @($store.Certificates)
@@ -1318,6 +1432,16 @@ function Invoke-YetiProgramUpdate {
         [hashtable]$LogDirectories)
     $ErrorActionPreference = 'Stop'
     $directory = $Installation.Directory
+    $installedConfigurations = Get-YetiInstalledConfigurationPaths $directory
+    $migrateConfiguration = $installedConfigurations.Root -eq $directory
+    $configurationPaths = $installedConfigurations
+    if ($migrateConfiguration) {
+        $data = Split-Path $Server.Timestamping.ClockAttestationPath -Parent
+        $configurationPaths = Get-YetiConfigurationPaths (Join-Path $data 'Config')
+        if (Test-Path -LiteralPath $configurationPaths.Root) {
+            throw 'The configuration migration target already exists. Review it before retrying; no configuration will be overwritten.'
+        }
+    }
     if (-not $PSCmdlet.ShouldProcess($directory, 'Back up and update both Yeti services; preserve configuration and data; verify startup')) { return }
     $backup = Join-Path $directory ('Backup-' + [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssZ') + '-' + [Guid]::NewGuid().ToString('N'))
     $staging = Join-Path $backup 'New'
@@ -1327,18 +1451,27 @@ function Invoke-YetiProgramUpdate {
     $running = @($Installation.Services | Where-Object State -eq 'Running' | ForEach-Object Name)
     $stopped = @($Installation.Services | Where-Object State -eq 'Stopped' | ForEach-Object Name)
     $servicesTouched = $false
+    $configurationCreated = $false
     try {
         [IO.Directory]::CreateDirectory($backup) | Out-Null
         Set-YetiDirectoryAcl $backup
         [IO.Directory]::CreateDirectory($staging) | Out-Null
         foreach ($component in @('Server', 'ClockMonitor')) {
             Copy-Item -LiteralPath (Join-Path $Package $component) -Destination $staging -Recurse
-            Copy-Item -LiteralPath (Join-Path $directory "$component\appsettings.json") `
-                -Destination (Join-Path $staging "$component\appsettings.json") -Force
+            Remove-Item -LiteralPath (Join-Path $staging "$component\appsettings.json") -Force
             $originalAcls[$component] = Get-Acl -LiteralPath (Join-Path $directory $component)
         }
         $servicesTouched = $true
         Stop-YetiServices
+        if ($migrateConfiguration) {
+            $configurationCreated = $true
+            Initialize-YetiConfigurationDirectories -Paths $configurationPaths
+            foreach ($component in @('Server', 'ClockMonitor')) {
+                Copy-Item -LiteralPath $installedConfigurations[$component] -Destination $configurationPaths[$component]
+            }
+            [IO.File]::WriteAllText((Join-Path $directory 'configuration-directory.txt'),
+                $configurationPaths.Root, [Text.UTF8Encoding]::new($false))
+        }
         if ($null -ne $LogDirectories) { Initialize-YetiLogDirectories -Directories $LogDirectories }
         foreach ($component in @('Server', 'ClockMonitor')) {
             Move-Item -LiteralPath (Join-Path $directory $component) -Destination (Join-Path $backup $component)
@@ -1364,6 +1497,18 @@ function Invoke-YetiProgramUpdate {
                         Move-Item -LiteralPath (Join-Path $directory $component) -Destination (Join-Path $backup "Failed-$component")
                     }
                     Move-Item -LiteralPath (Join-Path $backup $component) -Destination (Join-Path $directory $component)
+                }
+                if ($configurationCreated) {
+                    $locator = Join-Path $directory 'configuration-directory.txt'
+                    if (Test-Path -LiteralPath $locator) { Remove-Item -LiteralPath $locator -Force }
+                    foreach ($component in @('Server', 'ClockMonitor')) {
+                        if (Test-Path -LiteralPath $configurationPaths[$component]) {
+                            Remove-Item -LiteralPath $configurationPaths[$component] -Force
+                        }
+                        $parent = Split-Path $configurationPaths[$component] -Parent
+                        if (Test-Path -LiteralPath $parent) { [IO.Directory]::Delete($parent, $false) }
+                    }
+                    if (Test-Path -LiteralPath $configurationPaths.Root) { [IO.Directory]::Delete($configurationPaths.Root, $false) }
                 }
                 Start-YetiServices -Server $Server -TlsCertificate $TlsCertificate -Names $running
             }
@@ -1483,13 +1628,17 @@ function Invoke-YetiTsaInstallation {
         $server = Get-Content -LiteralPath (Join-Path $package 'Server\appsettings.json') -Raw | ConvertFrom-Json
         $monitor = Get-Content -LiteralPath (Join-Path $package 'ClockMonitor\appsettings.json') -Raw | ConvertFrom-Json
         $configurations = New-YetiConfigurations $server $monitor $Settings
+        $configurationPaths = Get-YetiConfigurationPaths (Join-Path $Settings.DataDirectory 'Config')
         $logDirectories = Get-YetiLogDirectories -Server $server -Monitor $monitor `
-            -InstallDirectory $Settings.InstallDirectory -DataDirectory $Settings.DataDirectory -PackageDirectory $package
+            -InstallDirectory $Settings.InstallDirectory -DataDirectory $Settings.DataDirectory -PackageDirectory $package `
+            -ConfigurationDirectory $configurationPaths.Root
         $keyPaths = @(Get-YetiPrivateKeyPath $tsa)
         if ($null -ne $tls) { $keyPaths += Get-YetiPrivateKeyPath $tls }
         # Process each key path once and save its permissions for rollback.
         $keyPaths = @($keyPaths | Select-Object -Unique)
         Write-Host "Install: $($Settings.InstallDirectory)"
+        Write-Host "Server configuration: $($configurationPaths.Server)"
+        Write-Host "Clock monitor configuration: $($configurationPaths.ClockMonitor)"
         Write-Host "Attestation: $($server.Timestamping.ClockAttestationPath)"
         Write-Host "Server logs: $($logDirectories.Server)"
         Write-Host "Clock monitor logs: $($logDirectories.ClockMonitor)"
@@ -1504,20 +1653,33 @@ function Invoke-YetiTsaInstallation {
         # Preflight ends here: -WhatIf returns without copying files or changing ACLs/services.
         if (-not $PSCmdlet.ShouldProcess($Settings.InstallDirectory, 'Install and start both LocalService services; configure key and directory ACLs')) { return }
         try {
-            # 5. Initially restrict new destinations to SYSTEM/Admins, then write programs and JSON.
+            # 5. Set data permissions before creating protected configuration subdirectories.
+            $serverSid = Get-YetiServiceSid 'Yeti.TimeStamping.Server'
+            $monitorSid = Get-YetiServiceSid 'Yeti.TimeStamping.ClockMonitor'
             [IO.Directory]::CreateDirectory($Settings.InstallDirectory) | Out-Null
             Set-YetiDirectoryAcl $Settings.InstallDirectory
             [IO.Directory]::CreateDirectory($Settings.DataDirectory) | Out-Null
-            Set-YetiDirectoryAcl $Settings.DataDirectory
+            Set-YetiDirectoryAcl $Settings.DataDirectory @{
+                $serverSid.Value = [Security.AccessControl.FileSystemRights]::ReadAndExecute
+                $monitorSid.Value = [Security.AccessControl.FileSystemRights]::Modify
+            }
             foreach ($component in @('Server', 'ClockMonitor')) {
                 Copy-Item -LiteralPath (Join-Path $package $component) -Destination $Settings.InstallDirectory -Recurse
+                Remove-Item -LiteralPath (Join-Path $Settings.InstallDirectory "$component\appsettings.json") -Force
             }
+            Initialize-YetiConfigurationDirectories -Paths $configurationPaths
             # UTF-8 without a BOM is readable in both Windows PowerShell 5.1 and PowerShell 7.
             $encoding = [Text.UTF8Encoding]::new($false)
-            [IO.File]::WriteAllText((Join-Path $Settings.InstallDirectory 'Server\appsettings.json'),
+            [IO.File]::WriteAllText($configurationPaths.Server,
                 ($configurations.Server | ConvertTo-Json -Depth 32), $encoding)
-            [IO.File]::WriteAllText((Join-Path $Settings.InstallDirectory 'ClockMonitor\appsettings.json'),
+            [IO.File]::WriteAllText($configurationPaths.ClockMonitor,
                 ($configurations.Monitor | ConvertTo-Json -Depth 32), $encoding)
+            [IO.File]::WriteAllText((Join-Path $Settings.InstallDirectory 'configuration-directory.txt'),
+                $configurationPaths.Root, $encoding)
+            $sourceChecks = & (Join-Path $Settings.InstallDirectory 'ClockMonitor\Yeti.TimeStamping.ClockMonitor.exe') --check-sources
+            if ($LASTEXITCODE -ne 0) { throw "Clock-source diagnostics could not run (exit code $LASTEXITCODE)." }
+            Write-YetiClockSourceChecks -Checks (($sourceChecks -join [Environment]::NewLine) | ConvertFrom-Json) `
+                -ConfigurationPath $configurationPaths.ClockMonitor
             # 6. Register LocalService services, event sources, dependency and recovery settings.
             # Track only newly created registrations for possible rollback.
             $credential = [Management.Automation.PSCredential]::new('NT AUTHORITY\LocalService', [Security.SecureString]::new())
@@ -1541,15 +1703,9 @@ function Invoke-YetiTsaInstallation {
             }
             # 7. Separate permissions by service SID, although both services run as LocalService.
             # Both read programs; only the monitor can write attestation data.
-            $serverSid = [Security.Principal.NTAccount]::new('NT SERVICE', 'Yeti.TimeStamping.Server').Translate([Security.Principal.SecurityIdentifier])
-            $monitorSid = [Security.Principal.NTAccount]::new('NT SERVICE', 'Yeti.TimeStamping.ClockMonitor').Translate([Security.Principal.SecurityIdentifier])
             Set-YetiDirectoryAcl $Settings.InstallDirectory @{
                 $serverSid.Value = [Security.AccessControl.FileSystemRights]::ReadAndExecute
                 $monitorSid.Value = [Security.AccessControl.FileSystemRights]::ReadAndExecute
-            }
-            Set-YetiDirectoryAcl $Settings.DataDirectory @{
-                $serverSid.Value = [Security.AccessControl.FileSystemRights]::ReadAndExecute
-                $monitorSid.Value = [Security.AccessControl.FileSystemRights]::Modify
             }
             Initialize-YetiLogDirectories -Directories $logDirectories -ServerSid $serverSid.Value -MonitorSid $monitorSid.Value
             # Preserve key ACLs: save the current DACL and add only server read access.
@@ -1563,10 +1719,10 @@ function Invoke-YetiTsaInstallation {
                 $acl.AddAccessRule($rule)
                 Set-Acl -LiteralPath $path -AclObject $acl
             }
-            # 8. Start the monitor, await a valid attestation, then start and locally verify the TSA.
-            Start-YetiServices -Server $server -TlsCertificate $tls
+            # 8. Verify services and key access without making clock readiness an installation prerequisite.
+            Start-YetiServices -Server $server -TlsCertificate $tls -SkipClockReadiness
             Set-YetiServiceIntegration -Directory $Settings.InstallDirectory -Port $Settings.Port
-            Write-Host 'Installed and verified: Yeti.TimeStamping.ClockMonitor and Yeti.TimeStamping.Server (LocalService).'
+            Write-Host 'Installed both LocalService services and verified the TSA listener and certificate access. Clock readiness is monitored separately.'
         }
         catch {
             # Preserve the original failure; report rollback errors without masking it.

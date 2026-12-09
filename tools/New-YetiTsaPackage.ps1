@@ -5,21 +5,24 @@
 Erstellt direkt installierbare ZIP-Pakete fuer Windows x64 und ARM64.
 .DESCRIPTION
 Publiziert beide Dienste mit allen Abhaengigkeiten und .NET-Runtimes und legt
-Install-YetiTsa.ps1, README.md sowie LICENSE bei. Nur der Build-Rechner benoetigt das
+Install-YetiTsa.ps1, englische/deutsche READMEs und Zertifikatsanleitungen sowie
+LICENSE bei. Nur der Build-Rechner benoetigt das
 .NET-10-SDK. Auf dem Zielrechner werden weder SDK noch separat installierte
 .NET-Runtimes benoetigt. Zertifikate und private Schluessel sind nicht enthalten.
 .PARAMETER Runtime
 Zielarchitekturen; standardmaessig win-x64 und win-arm64.
 .PARAMETER OutputDirectory
-Neues Ausgabeverzeichnis fuer entpackte Pakete und ZIP-Dateien.
-Standard: artifacts\packages\<UTC-Zeitstempel> im Repository.
-Vorhandene Verzeichnisse werden nicht ueberschrieben.
+Ausgabeverzeichnis fuer ZIP-Dateien ohne Versionsnummer im Namen.
+Standard: release im Repository. Vorhandene Verzeichnisse sind erlaubt;
+nach erfolgreichem Neubau wird das bisherige Architekturpaket ersetzt.
+Aeltere versionierte ZIP-Dateien derselben Architektur werden danach geloescht.
+Entpackte Zwischenstaende werden temporaer erstellt und danach entfernt.
 .EXAMPLE
 .\tools\New-YetiTsaPackage.ps1
 Erstellt beide Architekturpakete.
 .EXAMPLE
-.\tools\New-YetiTsaPackage.ps1 -Runtime win-x64 -OutputDirectory C:\Packages\yeti-time-stamping-Release
-Erstellt nur das x64-Paket in einem neuen Verzeichnis.
+.\tools\New-YetiTsaPackage.ps1 -Runtime win-x64
+Erstellt nur das x64-Paket im release-Verzeichnis.
 .NOTES
 Windows PowerShell 5.1 und PowerShell 7 unter Windows werden unterstuetzt.
 Der Build benoetigt gegebenenfalls Zugriff auf NuGet fuer Pakete und Runtime-Packs.
@@ -27,7 +30,7 @@ Der Build benoetigt gegebenenfalls Zugriff auf NuGet fuer Pakete und Runtime-Pac
 [CmdletBinding()]
 param(
     [ValidateSet('win-x64', 'win-arm64')][string[]]$Runtime = @('win-x64', 'win-arm64'),
-    [string]$OutputDirectory = (Join-Path (Split-Path $PSScriptRoot -Parent) ('artifacts\packages\' + [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssfffZ')))
+    [string]$OutputDirectory = (Join-Path (Split-Path $PSScriptRoot -Parent) 'release')
 )
 
 $ErrorActionPreference = 'Stop'
@@ -38,7 +41,9 @@ if ($Runtime.Count -eq 0 -or @($Runtime | Select-Object -Unique).Count -ne $Runt
 }
 $root = Split-Path $PSScriptRoot -Parent
 $output = [IO.Path]::GetFullPath([Environment]::ExpandEnvironmentVariables($OutputDirectory))
-if (Test-Path -LiteralPath $output) { throw "OutputDirectory must not exist: $output" }
+if ((Test-Path -LiteralPath $output) -and -not (Test-Path -LiteralPath $output -PathType Container)) {
+    throw "OutputDirectory must be a directory: $output"
+}
 foreach ($component in @('Server', 'ClockMonitor')) {
     $project = Join-Path $root "src\Yeti.TimeStamping.$component"
     if ($output.StartsWith($project + '\', [StringComparison]::OrdinalIgnoreCase)) {
@@ -48,14 +53,17 @@ foreach ($component in @('Server', 'ClockMonitor')) {
 $dotnet = (Get-Command dotnet -CommandType Application -ErrorAction Stop).Source
 . (Join-Path $PSScriptRoot 'Install-YetiTsa.ps1')
 Add-Type -AssemblyName System.IO.Compression.FileSystem
+$staging = Join-Path ([IO.Path]::GetTempPath()) ('YetiTsaPackage.' + [Guid]::NewGuid().ToString('N'))
+if (Test-Path -LiteralPath $staging) { throw "Temporary package directory already exists: $staging" }
 
 Push-Location $root
 try {
     $sdk = & $dotnet --version
     if ($LASTEXITCODE -ne 0 -or $sdk -notmatch '^10\.') { throw 'The repository requires a compatible .NET 10 SDK.' }
     [IO.Directory]::CreateDirectory($output) | Out-Null
+    [IO.Directory]::CreateDirectory($staging) | Out-Null
     foreach ($rid in $Runtime) {
-        $package = Join-Path $output "yeti-time-stamping-$rid"
+        $package = Join-Path $staging "yeti-time-stamping-$rid"
         foreach ($component in @('Server', 'ClockMonitor')) {
             $project = Join-Path $root "src\Yeti.TimeStamping.$component\Yeti.TimeStamping.$component.csproj"
             $destination = Join-Path $package $component
@@ -65,11 +73,39 @@ try {
         }
         Get-YetiPackage $package -RequireSelfContained | Out-Null
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Install-YetiTsa.ps1') -Destination $package
-        Copy-Item -LiteralPath (Join-Path $root 'README.md') -Destination $package
-        Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination $package
-        $archive = Join-Path $output "yeti-time-stamping-$rid.zip"
-        [IO.Compression.ZipFile]::CreateFromDirectory($package, $archive, [IO.Compression.CompressionLevel]::Optimal, $false)
-        [pscustomobject]@{ Runtime = $rid; PackageDirectory = $package; Archive = $archive }
+        foreach ($document in @('README.md', 'readme-de.md', 'README-TSA-CERTIFICATES.md', 'readme-tsa-certificates-de.md', 'LICENSE')) {
+            Copy-Item -LiteralPath (Join-Path $root $document) -Destination $package
+        }
+        $serverVersion = [Diagnostics.FileVersionInfo]::GetVersionInfo(
+            (Join-Path $package 'Server\Yeti.TimeStamping.Server.dll')).ProductVersion
+        $monitorVersion = [Diagnostics.FileVersionInfo]::GetVersionInfo(
+            (Join-Path $package 'ClockMonitor\Yeti.TimeStamping.ClockMonitor.dll')).ProductVersion
+        foreach ($version in @($serverVersion, $monitorVersion)) {
+            if ([string]::IsNullOrWhiteSpace($version)) {
+                throw 'Published component version is missing.'
+            }
+        }
+        $archiveName = "yeti-time-stamping-$rid.zip"
+        $archive = Join-Path $output $archiveName
+        $stagedArchive = Join-Path $output ('.' + $archiveName + '.' + [Guid]::NewGuid().ToString('N') + '.tmp')
+        try {
+            [IO.Compression.ZipFile]::CreateFromDirectory($package, $stagedArchive, [IO.Compression.CompressionLevel]::Optimal, $false)
+            if (Test-Path -LiteralPath $archive -PathType Leaf) {
+                [IO.File]::Replace($stagedArchive, $archive, [NullString]::Value)
+            }
+            else {
+                [IO.File]::Move($stagedArchive, $archive)
+            }
+        }
+        finally {
+            if (Test-Path -LiteralPath $stagedArchive) { Remove-Item -LiteralPath $stagedArchive -Force -ErrorAction Stop }
+        }
+        Get-ChildItem -LiteralPath $output -File -Filter "yeti-time-stamping-$rid-*.zip" |
+            ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction Stop }
+        [pscustomobject]@{ Runtime = $rid; ServerVersion = $serverVersion; ClockMonitorVersion = $monitorVersion; Archive = $archive }
     }
 }
-finally { Pop-Location }
+finally {
+    Pop-Location
+    if (Test-Path -LiteralPath $staging) { Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction Stop }
+}
