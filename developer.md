@@ -282,13 +282,23 @@ subject, issuer, serial number, SHA-1 thumbprint, SHA-256 fingerprint, UTC valid
 It does not reveal the private key's storage/protection details.
 The configured policy OID is displayed without making an unverified compliance claim.
 `WebServer.PageTitle` supplies the HTML-encoded heading and browser title.
+The certificate section offers the public TSA certificate at `/tsa-certificate.cer` (DER) and
+`/tsa-certificate.pem` as downloads. Both are served from `ITimestampSigner.GetCertificateAsync`, so they always
+match the certificate in use; only the public certificate (no key material, no chain) is exported, and an
+unavailable certificate yields HTTP 503.
 `WebServer.BackgroundColor` (hex only, so it is safe to emit as CSS) is served through the
 generated `/theme.css`, which also selects a light or dark text palette by luminance; this
 keeps the CSP free of inline styles. `WebServer.BackgroundImagePath` and
 `WebServer.HeaderLogoPath` optionally select existing absolute local images.
 Only those files are served, at `/background-image` and `/header-logo`, never their directory
-or a client-selected path. The UTC/local clock panel is driven by `wwwroot/clock.js`
-(`script-src 'self'`; no inline scripts). Image origins remain self-only. Keep custom
+or a client-selected path. The UTC/local clock panel is driven by `wwwroot/clock.js` and the
+section-menu highlighting by `wwwroot/nav.js`
+(`script-src 'self'`; no inline scripts). The "Reference time sources" list is read
+best-effort from the optional `Sources`/`MinimumSources` fields of the clock attestation
+(`AttestedClock.TryReadSourcesAsync`), so it always reflects the running monitor's configuration. The same data,
+including per-source offsets, is served as JSON at `/clock-status` (CSP `connect-src 'self'`) and polled every 10 s by
+`wwwroot/offset.js`, which renders the "Reference offset" block below the clock using `textContent` only.
+Image origins remain self-only. Keep custom
 images in the protected server configuration directory so program updates leave them intact.
 
 The highest-priority accepted `Accept-Language` selects German for `de` and German regional variants; otherwise English, including absent/invalid headers.

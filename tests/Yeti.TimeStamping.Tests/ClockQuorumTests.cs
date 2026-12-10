@@ -38,6 +38,35 @@ public sealed class ClockQuorumTests
     }
 
     [Fact]
+    public async Task QuorumReportsPerSourceOffsetsAndAttestationPublishesThem()
+    {
+        var settings = Settings();
+        settings.Sources = [Source("a.example.test", false), Source("b.example.test", true), Source("c.example.test", false),
+            Source("down.example.test", false)];
+        settings.MinimumSources = 2;
+        var results = new[] { Result("a.example.test", false, 10, 5), Result("b.example.test", true, 12, 5),
+            Result("c.example.test", false, 300, 5) };
+        var measurement = MultiSourceClockProbe.SelectQuorum(results, settings);
+        Assert.Equal([true, true, false], measurement.Sources!.Select(source => source.InQuorum));
+        Assert.Equal(300, measurement.Sources![2].OffsetMilliseconds);
+
+        var directory = Directory.CreateTempSubdirectory("Yeti.Sources.Attestation.");
+        try
+        {
+            settings.AttestationPath = Path.Combine(directory.FullName, "clock-attestation.json");
+            await new AttestationWriter(Options.Create(settings)).WriteAsync(measurement, default);
+            using var json = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(settings.AttestationPath));
+            var sources = json.RootElement.GetProperty("Sources").EnumerateArray().ToArray();
+            Assert.Equal(4, sources.Length);
+            Assert.Equal(10, sources[0].GetProperty("OffsetMilliseconds").GetDouble());
+            Assert.True(sources[1].GetProperty("InQuorum").GetBoolean());
+            Assert.False(sources[2].GetProperty("InQuorum").GetBoolean());
+            Assert.Equal(System.Text.Json.JsonValueKind.Null, sources[3].GetProperty("OffsetMilliseconds").ValueKind);
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [Fact]
     public void NtpAndNtsOnTheSameHostCountAsSeparateQuorumSources()
     {
         var settings = Settings();

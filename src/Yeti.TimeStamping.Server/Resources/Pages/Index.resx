@@ -3,10 +3,35 @@
   <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
   <resheader name="version"><value>2.0</value></resheader>
   <data name="Lead" xml:space="preserve"><value>Request timestamps. No user account required.</value></data>
+  <data name="AboutDescription" xml:space="preserve"><value>A Time Stamping Authority (TSA) is a trusted third party that issues cryptographically signed timestamps. A timestamp proves that a piece of data, identified by its hash value, existed at a specific point in time and has not been altered since. Anyone can verify this later with the TSA certificate, without having to trust the author of the data.</value></data>
+  <data name="AboutHowItWorks" xml:space="preserve"><value>The client calculates the hash of a document or signature and sends only this hash to the TSA. The TSA adds the current UTC time and signs both with its private key. The resulting timestamp token is returned to the client and stored together with the data. The protocol is standardized in RFC 3161, extended by RFC 5816.</value></data>
+  <data name="UsesTitle" xml:space="preserve"><value>Where timestamps are used</value></data>
+  <data name="UseCodeSigning" xml:space="preserve"><value>Code signing: a timestamped signature stays valid after the signing certificate expires (Authenticode, Java, installers, scripts).</value></data>
+  <data name="UseDocuments" xml:space="preserve"><value>Documents and electronic signatures: PDF signatures, contracts and invoices receive a provable signing time.</value></data>
+  <data name="UseArchive" xml:space="preserve"><value>Long-term archiving: timestamps preserve the integrity of records, logs and backups over many years.</value></data>
+  <data name="UseEvidence" xml:space="preserve"><value>Evidence and priority: show that a design, source code or research result existed on a given date.</value></data>
+  <data name="ServiceTitle" xml:space="preserve"><value>What this service provides</value></data>
+  <data name="ServiceIssues" xml:space="preserve"><value>It answers RFC 3161 requests at POST /tsa and signs timestamps with its TSA certificate (SHA-256, SHA-384 and SHA-512 hashes are accepted).</value></data>
+  <data name="ServiceHashOnly" xml:space="preserve"><value>It processes only hash values. Your documents and file names never leave your computer.</value></data>
+  <data name="ServiceRefuses" xml:space="preserve"><value>It issues a timestamp only while the clock is verified: a separate clock monitor must have confirmed the time within the last {0} seconds with a deviation of at most {1} ms. Otherwise the request is rejected rather than signed with an unverified time.</value></data>
+  <data name="ServiceNoAccount" xml:space="preserve"><value>No user account or registration is required.</value></data>
+  <data name="SourcesTitle" xml:space="preserve"><value>Reference time sources</value></data>
+  <data name="SourcesIntro" xml:space="preserve"><value>The clock monitor continuously compares the server clock with {1} independent reference time sources. The time is only confirmed if at least {0} of them agree:</value></data>
+  <data name="SourcesNote" xml:space="preserve"><value>NTP is the standard network time protocol. NTS (Network Time Security, RFC 8915) additionally authenticates the time source cryptographically.</value></data>
+  <data name="SourcesUnavailable" xml:space="preserve"><value>The reference time sources are currently not available because the clock monitor has not published a confirmed measurement.</value></data>
+  <data name="DownloadCer" xml:space="preserve"><value>Download certificate (.cer)</value></data>
+  <data name="DownloadPem" xml:space="preserve"><value>Download certificate (PEM)</value></data>
+  <data name="DownloadNote" xml:space="preserve"><value>This is the public TSA signing certificate currently in use. It contains no private key and not the CA chain; use it together with your trusted root and intermediate certificates to verify timestamps.</value></data>
+  <data name="OffsetTitle" xml:space="preserve"><value>Reference offset</value></data>
+  <data name="OffsetChecked" xml:space="preserve"><value>Checked #AGE# s ago · limit ±#LIMIT# ms</value></data>
+  <data name="OffsetStale" xml:space="preserve"><value>Measurement outdated (#AGE# s) – issuance paused</value></data>
+  <data name="OffsetUnavailable" xml:space="preserve"><value>No confirmed measurement – issuance paused</value></data>
+  <data name="OffsetSourceDown" xml:space="preserve"><value>no response</value></data>
+  <data name="OffsetSourceOutlier" xml:space="preserve"><value>outside quorum</value></data>
+  <data name="OffsetNote" xml:space="preserve"><value>Deviation of this server's clock from the reference time sources; positive means the server clock is ahead. Updates automatically.</value></data>
   <data name="NavigationLabel" xml:space="preserve"><value>Sections</value></data>
   <data name="NavAbout" xml:space="preserve"><value>About the TSA</value></data>
   <data name="AboutTitle" xml:space="preserve"><value>What is a TSA?</value></data>
-  <data name="AboutDescription" xml:space="preserve"><value>A Time Stamping Authority (TSA) issues cryptographically signed timestamps. They prove that a piece of data, identified by its hash, existed at a specific point in time and has not been altered since.</value></data>
   <data name="RfcCompliant" xml:space="preserve"><value>RFC compliant: implements RFC 3161 and RFC 5816</value></data>
   <data name="ClockTitle" xml:space="preserve"><value>Current time</value></data>
   <data name="ClockLocal" xml:space="preserve"><value>Local time</value></data>

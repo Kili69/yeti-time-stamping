@@ -1,9 +1,9 @@
-# yeti-time-stamping
+# Windows Time Stamping Service
 
 [**English**](README.md) | [Deutsch](readme-de.md)
 
 <p align="center"><img src="./src/Yeti.TimeStamping.Server/wwwroot/images/yeti-logo.png" alt="yeti-time-stamping Logo" width="180"></p>
-<p align="center"><strong>Anonymous RFC 3161 timestamps for Windows, signed through the local certificate store.</strong></p>
+<p align="center"><strong>Anonymous RFC 3161 timestamp Windows service</strong></p>
 <p align="center"><a href="developer.md#update"><img src="https://img.shields.io/badge/version%20format-1.yyyyMMddNN-0A66C2" alt="Component version format 1.yyyyMMddNN"></a> <img src="https://img.shields.io/badge/platform-Windows-0078D4" alt="Windows"> <img src="https://img.shields.io/badge/.NET-10-512BD4?logo=dotnet&logoColor=white" alt=".NET 10"> <img src="https://img.shields.io/badge/PowerShell-5.1%20%2F%207-5391FE?logo=powershell&logoColor=white" alt="Windows PowerShell 5.1 or PowerShell 7"></p>
 <p align="center">C# · ASP.NET Core · .NET 10 · PowerShell · Windows Services</p>
 
@@ -98,6 +98,23 @@ Replace the example hostname and supply your trusted root and TSA chain files.
 The expected result is a granted timestamp reply and successful OpenSSL verification.
 HTTP 200 alone does **not** prove issuance: an RFC 3161 rejection also uses HTTP 200.
 OpenSSL is a client/verification tool, not a server-installation prerequisite.
+
+**Alternatively, use Windows SignTool** (part of the Windows SDK): sign and timestamp a file in one step, or add a timestamp to a script that is already Authenticode-signed:
+
+```powershell
+# Sign and timestamp in one step
+signtool sign /fd SHA256 /sha1 <code-signing-certificate-thumbprint> /tr https://tsa.example.test/tsa /td SHA256 script.ps1
+
+# Timestamp an already signed file
+signtool timestamp /tr https://tsa.example.test/tsa /td SHA256 script.signed.ps1
+
+# Verify signature and timestamp
+signtool verify /pa /v script.signed.ps1
+```
+
+`/tr` uses RFC 3161; `/td SHA256` sets the hash algorithm of the timestamp request and is required together with `/tr`.
+The client must trust the TSA chain for `signtool verify` to succeed.
+See [Client usage and protocol](#10-client-usage-and-protocol) for more details.
 
 ## 4. How it works
 
@@ -341,7 +358,7 @@ Colon notation below means nested JSON objects; escape backslashes as `\\` insid
 | `WebServer:Port` | 1-65535; absent value uses HTTPS 443 / HTTP 80; source template explicitly uses 7102 |
 | `WebServer:ListenAddress` | `*` by default: all available IPv4/IPv6 interfaces; an explicit IP restricts binding |
 | `WebServer:CertificateThumbprint` | Empty by default; optional TLS selection in `LocalMachine\My`, otherwise latest suitable `NotAfter` |
-| `WebServer:PageTitle` | Heading and browser title as plain text; `yeti-time-stamping` |
+| `WebServer:PageTitle` | Heading and browser title as plain text; `Digital Time Stamping` |
 | `WebServer:BackgroundColor` | Solid page background as hex color (`#RGB` or `#RRGGBB`); `#eaf4ff` (light blue). Text colors switch automatically between light and dark backgrounds |
 | `WebServer:BackgroundImagePath` | Empty by default (no image); optional absolute local path to an existing image, such as PNG, JPEG, SVG or WebP, drawn over the background color |
 | `WebServer:HeaderLogoPath` | Empty by default (no logo); optional absolute local image path shown at the right end of the header bar |
@@ -609,12 +626,22 @@ The local handoff has this schema; the historical timestamp is illustrative, not
 ```json
 {
   "CheckedAtUtc": "2026-11-11T12:00:00Z",
-  "OffsetMilliseconds": 12.5
+  "OffsetMilliseconds": 12.5,
+  "MinimumSources": 2,
+  "Sources": [
+    { "Protocol": "ntp", "Server": "time.windows.com", "Port": 123 },
+    { "Protocol": "nts", "Server": "time.cloudflare.com", "Port": 4460 }
+  ]
 }
 ```
 
 Positive offset means the host clock is ahead of the source.
-Missing fields, future/stale timestamps or excessive offset cause `timeNotAvailable`.
+Missing `CheckedAtUtc`/`OffsetMilliseconds`, future/stale timestamps or excessive offset cause `timeNotAvailable`.
+`MinimumSources` and `Sources` are informational: the monitor copies them from its
+`ClockMonitor` configuration so the public home page can list the reference time sources.
+Each source may carry `OffsetMilliseconds`, `RoundTripMilliseconds`, `UncertaintyMilliseconds` and `InQuorum`
+from the latest measurement (null for a source that did not answer); the server publishes them anonymously at
+`/clock-status`, and the home page shows them live below the clock.
 Only the monitor may write this file; the server needs read access only.
 
 ## 10. Client usage and protocol
@@ -674,12 +701,12 @@ Console runs print measurement results/errors; development instructions are in [
 
 ## 13. Contributing and support
 
+The project is managed entirely through [GitHub Issues](https://github.com/Kili69/yeti-time-stamping/issues): bug reports, feature requests, questions and support requests are filed and discussed there as issues.
+Before opening an issue, check whether a matching one already exists. Include the version (shown on the service's home page), the Windows version, the installation type, expected and actual behavior, and relevant excerpts from the **Application** Windows event log.
+Changes to source code or documentation are submitted as pull requests linked to the corresponding issue.
 For development, source builds, tests and packaging, start with the [developer guide](developer.md#build-and-test) and its [contribution checklist](developer.md#contribution-checklist).
 The [code reference](code-map.md) maps components and tests instead of duplicating them here.
-Versioning distinguishes `main` from branch builds; see the linked versioning guide before preparing changes.
-Never include keys, request payloads or sensitive operational details in reports.
-
-[TODO: Confirm the support channel and pull-request policy with the repository maintainers.]
+Never include keys, request payloads or sensitive operational details in issues, pull requests or log excerpts.
 
 ## 14. Further documentation
 

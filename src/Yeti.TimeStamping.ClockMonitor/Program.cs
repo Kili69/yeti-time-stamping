@@ -7,8 +7,23 @@ using Yeti.TimeStamping.Logging;
 
 namespace Yeti.TimeStamping.ClockMonitor;
 
+/// <summary>
+/// Entry point of the clock monitor Windows service; with <c>--check-sources</c> it runs a one-off source diagnostic instead.
+/// </summary>
 internal static class Program
 {
+    /// <summary>
+    /// Starts the service, or, when the only argument is <c>--check-sources</c>, queries every configured source once and
+    /// prints the results as JSON.
+    /// </summary>
+    /// <param name="args">Command-line arguments; <c>--check-sources</c> selects the diagnostic mode.</param>
+    /// <returns>0 on success (the diagnostic mode also returns 0 when individual sources fail; see the printed results).</returns>
+    /// <exception cref="InvalidOperationException">The <c>ClockMonitor</c> configuration section is missing in diagnostic mode.</exception>
+    /// <remarks>
+    /// The configuration comes solely from the JSON file resolved by <c>ServiceConfiguration.ResolvePath</c>; the default
+    /// configuration sources (environment variables, command line) are cleared. If the monitor loop faulted, the
+    /// exception is rethrown so the process fails visibly.
+    /// </remarks>
     public static async Task<int> Main(string[] args)
     {
         var checkSources = args is ["--check-sources"];
@@ -42,6 +57,7 @@ internal static class Program
         {
             var options = provider.GetRequiredService<Microsoft.Extensions.Options.IOptions<ClockMonitorOptions>>();
             var timeProvider = provider.GetRequiredService<TimeProvider>();
+            // No Sources configured: legacy single-server mode; otherwise form a quorum over all sources.
             return options.Value.Sources.Length == 0
                 ? new NtpClockProbe(options, timeProvider)
                 : new MultiSourceClockProbe(options, timeProvider,
@@ -53,6 +69,7 @@ internal static class Program
         using var host = builder.Build();
         var worker = host.Services.GetRequiredService<ClockMonitorWorker>();
         await host.RunAsync();
+        // BackgroundService faults do not necessarily surface from RunAsync; propagate the worker's failure.
         if (worker.ExecuteTask is { IsFaulted: true } failedTask)
             await failedTask;
         return 0;

@@ -278,6 +278,106 @@ public sealed class HttpTests
         finally { directory.Delete(recursive: true); }
     }
 
+    [Fact]
+    public async Task PublicTsaCertificateCanBeDownloadedWithoutKeyMaterial()
+    {
+        using var factory = new ServerFactory();
+        using var client = factory.Client();
+        var expected = factory.Signer.Certificate.RawData;
+        using var der = await client.GetAsync("/tsa-certificate.cer");
+        Assert.Equal(HttpStatusCode.OK, der.StatusCode);
+        Assert.Equal("application/pkix-cert", der.Content.Headers.ContentType!.MediaType);
+        Assert.Equal("tsa-certificate.cer", der.Content.Headers.ContentDisposition!.FileName);
+        Assert.Equal(expected, await der.Content.ReadAsByteArrayAsync());
+        var pem = await client.GetStringAsync("/tsa-certificate.pem");
+        Assert.Equal(expected, System.Security.Cryptography.PemEncoding.Find(pem) is var fields
+            ? Convert.FromBase64String(pem[fields.Base64Data])
+            : []);
+        Assert.DoesNotContain("PRIVATE KEY", pem);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/tsa-certificate.key")).StatusCode);
+        Assert.Contains("href=\"/tsa-certificate.cer\"", await client.GetStringAsync("/"));
+    }
+
+    [Fact]
+    public async Task CertificateDownloadReportsUnavailableCertificate()
+    {
+        using var factory = new ServerFactory();
+        factory.Signer.CertificateUnavailable = true;
+        using var client = factory.Client();
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await client.GetAsync("/tsa-certificate.cer")).StatusCode);
+        Assert.DoesNotContain("tsa-certificate.cer", await client.GetStringAsync("/"));
+    }
+
+    [Fact]
+    public async Task ClockStatusPublishesOffsetsAndIsUnavailableWithoutAttestation()
+    {
+        var directory = Directory.CreateTempSubdirectory("Yeti.ClockStatus.Tests.");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "clock-attestation.json");
+            using var factory = new ServerFactory();
+            using var missing = factory.WithWebHostBuilder(builder =>
+                builder.ConfigureAppConfiguration((_, configuration) =>
+                    configuration.AddInMemoryCollection(new Dictionary<string, string?>
+                    {
+                        ["Timestamping:ClockAttestationPath"] = path
+                    })));
+            using var client = missing.CreateClient();
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, (await client.GetAsync("/clock-status")).StatusCode);
+            await File.WriteAllTextAsync(path, """
+                {"CheckedAtUtc":"2026-01-01T00:00:00Z","OffsetMilliseconds":4.5,"MinimumSources":1,
+                 "Sources":[{"Protocol":"ntp","Server":"time.example.test","Port":123,"OffsetMilliseconds":4.5,
+                             "RoundTripMilliseconds":20,"UncertaintyMilliseconds":8,"InQuorum":true}]}
+                """);
+            using var response = await client.GetAsync("/clock-status");
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Contains("connect-src 'self'", response.Headers.GetValues("Content-Security-Policy").Single());
+            using var json = System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            Assert.Equal(4.5, json.RootElement.GetProperty("offsetMilliseconds").GetDouble());
+            Assert.True(json.RootElement.GetProperty("maximumOffsetMilliseconds").GetDouble() > 0);
+            Assert.True(json.RootElement.GetProperty("sources")[0].GetProperty("inQuorum").GetBoolean());
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public async Task HomeListsReferenceTimeSourcesFromTheClockAttestation()
+    {
+        var directory = Directory.CreateTempSubdirectory("Yeti.Sources.Tests.");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "clock-attestation.json");
+            await File.WriteAllTextAsync(path, """
+                {"CheckedAtUtc":"2026-01-01T00:00:00Z","OffsetMilliseconds":1,"MinimumSources":2,
+                 "Sources":[{"Protocol":"ntp","Server":"time.example.test","Port":123},
+                            {"Protocol":"nts","Server":"nts.example.test","Port":4460}]}
+                """);
+            using var factory = new ServerFactory();
+            using var configured = factory.WithWebHostBuilder(builder =>
+                builder.ConfigureAppConfiguration((_, configuration) =>
+                    configuration.AddInMemoryCollection(new Dictionary<string, string?>
+                    {
+                        ["Timestamping:ClockAttestationPath"] = path
+                    })));
+            using var client = configured.CreateClient();
+            var home = await client.GetStringAsync("/");
+            Assert.Contains("time.example.test:123", home);
+            Assert.Contains("nts.example.test:4460", home);
+            Assert.Contains("source-kind nts", home);
+            Assert.Contains("at least 2 of them agree", home);
+            Assert.DoesNotContain("currently not available because the clock monitor", home);
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public async Task HomeReportsMissingReferenceTimeSources()
+    {
+        using var factory = new ServerFactory();
+        using var client = factory.Client();
+        Assert.Contains("currently not available because the clock monitor", await client.GetStringAsync("/"));
+    }
+
     [Theory]
     [InlineData("de", "Eine TSA-Policy ist nicht konfiguriert.", "TSA-Zertifikatsinformationen sind derzeit nicht verfuegbar.")]
     [InlineData("en", "No TSA policy is configured.", "TSA certificate information is currently unavailable.")]
@@ -325,8 +425,8 @@ public sealed class HttpTests
         Assert.Contains($"<html lang=\"{language}\">", home);
         Assert.Equal(language, response.Content.Headers.ContentLanguage.Single());
         Assert.Contains("Accept-Language", response.Headers.Vary);
-        Assert.Contains("<title>yeti-time-stamping</title>", home);
-        Assert.Contains("<h1>yeti-time-stamping</h1>", home);
+        Assert.Contains("<title>Digital Time Stamping</title>", home);
+        Assert.Contains("<h1>Digital Time Stamping</h1>", home);
         Assert.Contains(TestSettings.Policy, home);
         Assert.Contains(factory.Signer.Certificate.Thumbprint, home);
         Assert.Contains("src=\"/images/yeti-logo.png\"", home);

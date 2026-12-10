@@ -1,9 +1,9 @@
-# yeti-time-stamping
+# Windows Time Stamping Service
 
 [English](README.md) | [**Deutsch**](readme-de.md)
 
 <p align="center"><img src="./src/Yeti.TimeStamping.Server/wwwroot/images/yeti-logo.png" alt="yeti-time-stamping Logo" width="180"></p>
-<p align="center"><strong>Anonyme RFC-3161-Zeitstempel für Windows </strong></p>
+<p align="center"><strong>Anonyme RFC-3161-Zeitstempel Windows Service</strong></p>
 <p align="center"><a href="developer.md#update"><img src="https://img.shields.io/badge/version%20format-1.yyyyMMddNN-0A66C2" alt="Komponenten-Versionsformat 1.yyyyMMddNN"></a> <img src="https://img.shields.io/badge/platform-Windows-0078D4" alt="Windows"> <img src="https://img.shields.io/badge/.NET-10-512BD4?logo=dotnet&logoColor=white" alt=".NET 10"> <img src="https://img.shields.io/badge/PowerShell-5.1%20%2F%207-5391FE?logo=powershell&logoColor=white" alt="Windows PowerShell 5.1 oder PowerShell 7"></p>
 <p align="center">C# · ASP.NET Core · .NET 10 · PowerShell · Windows Services</p>
 
@@ -48,7 +48,7 @@ Solche Zeitstempel werden beispielsweise für signierte Software, PowerShell-Skr
 
 Microsoft liefert mit Windows keinen fertig nutzbaren **RFC-3161-Zeitstempeldienst (TSA)** aus.
 Signierwerkzeuge wie SignTool können Zeitstempel bei einer TSA anfordern, stellen aber selbst keinen TSA-Server bereit.
-**yeti-time-stamping schliesst diese Lücke** und ermöglicht dir, einen eigenen Zeitstempeldienst auf deiner Windows-Infrastruktur zu betreiben.
+**yeti-time-stamping schliesst diese Lücke** und ermöglicht, einen Zeitstempeldienst auf einer Windows-Infrastruktur zu betreiben.
 
 ### Warum signierte Skripte einen Zeitstempel brauchen
 
@@ -84,8 +84,8 @@ Weitere Erklärungen bietet Microsoft unter [Ablauf von Skriptsignaturen verhind
 
 ## 3. Schnellstart
 
-Erledige für einen neuen Host zürst [Voraussetzungen](#5-voraussetzungen) und [Installation](#6-installation).
-Mit konfiguriertem HTTPS-Endpunkt, OpenSSL und curl kannst du einen Zeitstempel anfordern und prüfen:
+Für einen neuen Host sind zuerst [Voraussetzungen](#5-voraussetzungen) und [Installation](#6-installation) zu erledigen.
+Mit konfiguriertem HTTPS-Endpunkt, OpenSSL und curl lässt sich ein Zeitstempel anfordern und prüfen:
 
 ```powershell
 openssl ts -query -data document.pdf -sha256 -cert -out request.tsq
@@ -94,10 +94,27 @@ openssl ts -reply -in response.tsr -text
 openssl ts -verify -queryfile request.tsq -in response.tsr -CAfile root-ca.pem -untrusted tsa-chain.pem
 ```
 
-Ersetze den Beispielhost und stelle die Dateien für deinen Vertrauensanker und die TSA-Kette bereit.
+Der Beispielhost ist zu ersetzen; die Dateien für den Vertrauensanker und die TSA-Kette müssen bereitgestellt werden.
 Erwartet werden eine gewährte Zeitstempelantwort und eine erfolgreiche OpenSSL-Verifikation.
 HTTP 200 allein beweist **keine** Ausstellung: Auch eine RFC-3161-Ablehnung verwendet HTTP 200.
 OpenSSL ist ein Client-/Prüfwerkzeug und keine Voraussetzung für die Serverinstallation.
+
+**Alternativ mit dem Windows SignTool** (Bestandteil des Windows SDK): Eine Datei lässt sich in einem Schritt signieren und mit Zeitstempel versehen oder ein bereits Authenticode-signiertes Skript nachträglich zeitstempeln:
+
+```powershell
+# Signieren und zeitstempeln in einem Schritt
+signtool sign /fd SHA256 /sha1 <Thumbprint-des-Code-Signing-Zertifikats> /tr https://tsa.example.test/tsa /td SHA256 script.ps1
+
+# Bereits signierte Datei nachträglich zeitstempeln
+signtool timestamp /tr https://tsa.example.test/tsa /td SHA256 script.signed.ps1
+
+# Signatur und Zeitstempel prüfen
+signtool verify /pa /v script.signed.ps1
+```
+
+`/tr` verwendet RFC 3161; `/td SHA256` legt den Hashalgorithmus der Zeitstempelanfrage fest und ist zusammen mit `/tr` erforderlich.
+Der Client muss der TSA-Kette vertrauen, damit `signtool verify` erfolgreich ist.
+Weitere Hinweise stehen unter [Client-Nutzung und Protokoll](#10-client-nutzung-und-protokoll).
 
 ## 4. So funktioniert es
 
@@ -125,7 +142,7 @@ Die [Repository-Struktur](code-map.md#repository-layout) beschreibt Dateizustän
 - [ ] Windows auf x64 oder ARM64.
 - [ ] Ein [TSA-Zertifikat](#8-zertifikate-und-schlüsselzugriff) für die Zeitstempelsignatur.
 - [ ] Ein TLS-Zertifikat für HTTPS.
-- [ ] Eine eigene, eindeutige Policy-OID, vorzugsweise als Unter-OID einer deiner Organisation von der IANA zugeteilten **Private Enterprise Number (PEN)**, z. B. `1.3.6.1.4.1.<PEN>.<Policy>`.
+- [ ] Eine eigene, eindeutige Policy-OID, vorzugsweise als Unter-OID einer der Organisation von der IANA zugeteilten **Private Enterprise Number (PEN)**, z. B. `1.3.6.1.4.1.<PEN>.<Policy>`.
 - [ ] Eingerichtete **Windows-Zeitsynchronisierung**, unabhängig von `Yeti.TimeStamping.ClockMonitor`.
 
 Self-contained Pakete benötigen auf dem Ziel **kein SDK, keinen Compiler, NuGet-Zugriff, OpenSSL oder separat installierte .NET-Runtimes**.
@@ -136,26 +153,26 @@ Quellcode-Build und Entwicklungswerkzeuge stehen unter [Entwicklungsvoraussetzun
 
 <a id="beide-windows-dienste-automatisch-installieren-oder-aktualisieren"></a>
 
-1. Lade das zu deiner Architektur passende Paket unter [Releases](https://github.com/Kili69/yeti-time-stamping/releases) herunter:
+1. Das zur Architektur passende Paket unter [Releases](https://github.com/Kili69/yeti-time-stamping/releases) herunterladen:
    `yeti-time-stamping-win-x64.zip` oder `yeti-time-stamping-win-arm64.zip`.
    Die ersten Pakete sind noch nicht veröffentlicht.
-2. Entpacke das gesamte ZIP, beispielsweise nach `C:\Packages\yeti-time-stamping`.
+2. Das gesamte ZIP entpacken, beispielsweise nach `C:\Packages\yeti-time-stamping`.
    Es enthält `Install-YetiTsa.ps1`, englische/deutsche READMEs und Zertifikatsanleitungen, `LICENSE`, `Server` und `ClockMonitor` mit Laufzeiten, Webdateien und JSON-Vorlagen.
    Zertifikate und private Schlüssel sind nie enthalten.
-3. Stelle die Zertifikate bereit und prüfe die Zeitquellen. Öffne eine **administrative PowerShell** und lies die Hilfe:
+3. Die Zertifikate bereitstellen und die Zeitquellen prüfen. Eine **administrative PowerShell** öffnen und die Hilfe lesen:
 
    ```powershell
    Set-Location C:\Packages\yeti-time-stamping
    Get-Help .\Install-YetiTsa.ps1 -Full
    ```
 
-4. Prüfe eine Neuinstallation ohne Änderungen. Ersetze die Beispiel-OID durch deine eigene:
+4. Eine Neuinstallation ohne Änderungen prüfen. Die Beispiel-OID ist durch eine eigene zu ersetzen:
 
    ```powershell
    .\Install-YetiTsa.ps1 -WhatIf -NonInteractive -PolicyOid '1.3.6.1.4.1.55555.1'
    ```
 
-5. Installiere mit denselben geprüften Einstellungen:
+5. Mit denselben geprüften Einstellungen installieren:
 
    ```powershell
    .\Install-YetiTsa.ps1 -NonInteractive `
@@ -169,8 +186,8 @@ Quellcode-Build und Entwicklungswerkzeuge stehen unter [Entwicklungsvoraussetzun
    Beide Dienste starten; der Installer prüft Listener und TSA-Zertifikatszugriff im Dienstkontext.
    Die Zeitstempelausstellung bleibt gesperrt, bis der Monitor eine zulässige Messung mit passendem Quorum erhält.
    Passe die Quellen in `Config\ClockMonitor\appsettings.json` im Datenverzeichnis an RTT- und weitere Messgrenzen an und starte den Monitor neu.
-6. Verifiziere einen echten Zeitstempel extern mit den [Schnellstartbefehlen](#3-schnellstart).
-   Prüfe das Windows-Ereignisprotokoll **Anwendung** für beide Dienstnamen.
+6. Einen echten Zeitstempel extern mit den [Schnellstartbefehlen](#3-schnellstart) verifizieren.
+   Das Windows-Ereignisprotokoll **Anwendung** ist für beide Dienstnamen zu prüfen.
 
 > [!TIP]
 > `-WhatIf` prüft Voraussetzungen ohne Änderungen an Dateien, Diensten, Ereignisquellen oder ACLs.
@@ -209,11 +226,11 @@ Der installierte Listener verwendet wie die Quellvorlage `ListenAddress: "*"` f�
 Installation und Updates setzen Beschreibungen für beide Dienste und pflegen die
 Windows-Firewallregel `Yeti.TimeStamping.Server.Inbound`: eingehendes TCP auf dem
 konfigurierten Port, beschränkt auf TSA-Programm/Dienst, auf allen Netzwerkprofilen.
-Schränke Quelladressen/Profile bei Bedarf ein; Updates setzen das Profil auf alle zurück.
+Quelladressen/Profile sind bei Bedarf einzuschränken; Updates setzen das Profil auf alle zurück.
 Domänenrichtlinien oder vorgeschaltete Firewalls können den Zugriff weiterhin
 blockieren. Zertifikatsvertrauen und W32Time werden nicht eingerichtet.
 
-Ersetze für eigene Quellen die reservierten Beispielhosts durch tatsächliche vertrauenswürdige Quellen:
+Für eigene Quellen sind die reservierten Beispielhosts durch tatsächliche vertrauenswürdige Quellen zu ersetzen:
 
 ```powershell
 .\Install-YetiTsa.ps1 -NonInteractive -PolicyOid '1.3.6.1.4.1.55555.1' `
@@ -225,7 +242,7 @@ Ersetze für eigene Quellen die reservierten Beispielhosts durch tatsächliche v
 `-NtpServer @()` wählt ausschliesslich NTS, `-NtsServer @()` ausschliesslich NTP.
 Interaktive Quellenlisten sind kommagetrennt; `-` deaktiviert eine Protokollgruppe.
 Ports gelten je Protokollliste; unterschiedliche Quellenports können danach in der Monitor-JSON gesetzt werden.
-Für ausdrückliches HTTP im geschützten Netz verwende `-Http -Port 8080`; TLS entfällt, das TSA-Zertifikat bleibt Pflicht.
+Für ausdrückliches HTTP im geschützten Netz ist `-Http -Port 8080` zu verwenden; TLS entfällt, das TSA-Zertifikat bleibt Pflicht.
 
 Vorhandene Zielverzeichnisse und belegte Listener-Ports verhindern eine Neuinstallation.
 Bei Fehlern werden neue Dienste/Ereignisquellen und Schlüssel-ACL-Änderungen zurückgenommen; Dateien bleiben zur Prüfung erhalten, Rücknahmefehler werden gemeldet.
@@ -234,7 +251,7 @@ Für vorhandene Dienste gilt [Aktualisierung](developer.md#update), nicht der Ne
 
 ### Deinstallation
 
-Führe das Installationsskript als Administrator aus; publizierte Programme sind nicht erforderlich:
+Das Installationsskript ist als Administrator auszuführen; publizierte Programme sind nicht erforderlich:
 
 ```powershell
 .\Install-YetiTsa.ps1 -Uninstall -WhatIf
@@ -248,29 +265,29 @@ Führe das Installationsskript als Administrator aus; publizierte Programme sind
 > Server-SID werden entfernt. Zertifikate, private Schlüssel und vorhandene
 > Einträge im Anwendungsereignisprotokoll bleiben erhalten.
 
-Prüfe die angezeigten Pfade und bestätige mit `YES`. `-NonInteractive` überspringt
+Die angezeigten Pfade sind zu prüfen und mit `YES` zu bestätigen. `-NonInteractive` überspringt
 diese Bestätigung. Die Pfade stammen aus Dienstregistrierung und installierter
 Konfiguration; Installationsparameter wie `-Port` oder `-DataDirectory` sind nicht erlaubt.
-Wurden die Dienste bereits entfernt, gib das ursprüngliche `-InstallDirectory` an.
+Wurden die Dienste bereits entfernt, ist das ursprüngliche `-InstallDirectory` anzugeben.
 Die installierte Konfiguration muss noch existieren; bei fehlenden Zertifikaten
 wird ausdrücklich vor nicht bereinigbaren Schlüsselrechten gewarnt.
 Geschützte Verzeichnisse, Git-Repositories und Bäume mit Junctions/Symlinks werden abgelehnt.
-Löschungen werden nicht zurückgenommen; prüfe bei Fehlern verbliebene Pfade vor einem erneuten Lauf.
+Löschungen werden nicht zurückgenommen; bei Fehlern sind verbliebene Pfade vor einem erneuten Lauf zu prüfen.
 
 <details>
 <summary><b>Clock-Monitor manuell als Dienst registrieren</b></summary>
 
-Bevorzuge den obigen Installer für abgestimmte Dienst- und Schlüsselrechte.
-Kopiere für eine manuelle Monitorinstallation publizierte Dateien nach `C:\Services\yeti-time-stamping\ClockMonitor`.
-Kopiere die JSON-Vorlage nach `%ProgramData%\yeti-time-stamping\Config\ClockMonitor\appsettings.json`
-und beschränke dessen Verzeichnis auf Schreibrechte für Administratoren/SYSTEM und Leserechte für den Monitor.
-Schütze Programmverzeichnis und Pfadverweis ebenso und gib dem Monitor
-Lese-/Durchgangsrechte für das Konfigurationshauptverzeichnis.
-Erstelle/schütze das lokale Attestationsverzeichnis selbst.
-Stimme Server-/Monitorpfade ab; Monitor erhält Schreib-, Server nur Leserechte.
-Erstelle ein eigenes geschütztes Logverzeichnis mit Schreibrechten für den Monitor.
+Der obige Installer ist für abgestimmte Dienst- und Schlüsselrechte zu bevorzugen.
+Für eine manuelle Monitorinstallation sind publizierte Dateien nach `C:\Services\yeti-time-stamping\ClockMonitor` zu kopieren.
+Die JSON-Vorlage ist nach `%ProgramData%\yeti-time-stamping\Config\ClockMonitor\appsettings.json` zu kopieren
+und deren Verzeichnis auf Schreibrechte für Administratoren/SYSTEM und Leserechte für den Monitor zu beschränken.
+Programmverzeichnis und Pfadverweis sind ebenso zu schützen; dem Monitor sind
+Lese-/Durchgangsrechte für das Konfigurationshauptverzeichnis zu geben.
+Das lokale Attestationsverzeichnis ist selbst zu erstellen und zu schützen.
+Server-/Monitorpfade sind abzustimmen; der Monitor erhält Schreib-, der Server nur Leserechte.
+Ein eigenes geschütztes Logverzeichnis mit Schreibrechten für den Monitor ist zu erstellen.
 Bei frameworkabhängiger Ausgabe muss die erforderliche Runtime installiert sein.
-Führe danach in einer administrativen PowerShell aus:
+Danach ist in einer administrativen PowerShell auszuführen:
 
 ```powershell
 if (-not [System.Diagnostics.EventLog]::SourceExists('Yeti.TimeStamping.ClockMonitor')) {
@@ -284,7 +301,7 @@ sc.exe start Yeti.TimeStamping.ClockMonitor
 sc.exe query Yeti.TimeStamping.ClockMonitor
 ```
 
-Richte vor dem Start Konfigurations-/Dateirechte und DNS-/UDP-/NTS-Zugriff ein.
+Vor dem Start sind Konfigurations-/Dateirechte und DNS-/UDP-/NTS-Zugriff einzurichten.
 Dies registriert nur den Monitor und ist keine vollständige Serverinstallation.
 Konsolenentwicklung und Quellcode-Build stehen unter [Clock monitor](developer.md#clock-monitor).
 
@@ -310,11 +327,11 @@ Updates behalten die JSON-Bytes bei und migrieren die bisherige Ablage neben den
 Ein vorhandenes Migrationsziel wird niemals überschrieben. Ohne Pfadverweis starten
 Windows-Dienste nicht mit Paketstandardwerten. Quellcode-/Konsolenentwicklung ohne
 installierten Pfadverweis behält die JSON im Server-Content-Root beziehungsweise Monitor-EXE-Verzeichnis.
-Fehlende oder ungültige JSON-Dateien verhindern den Start. **Starte den betroffenen Dienst nach jeder Änderung neu**; Live-Reload ist deaktiviert.
+Fehlende oder ungültige JSON-Dateien verhindern den Start. **Der betroffene Dienst ist nach jeder Änderung neu zu starten**; Live-Reload ist deaktiviert.
 
 Umgebungsvariablen, User Secrets, Kommandozeilenwerte und `appsettings.*.json` überschreiben diese Werte nicht.
 Die Hostumgebung, etwa `ASPNETCORE_ENVIRONMENT`, bleibt Aufgabe des .NET-Hosts.
-Beschränke Schreibzugriffe auf berechtigte Betreiber und Dienste auf die benötigten Rechte; keine Geheimnisse oder privaten Schlüssel ins Repository.
+Schreibzugriffe sind auf berechtigte Betreiber und Dienste mit den benötigten Rechten zu beschränken; keine Geheimnisse oder privaten Schlüssel ins Repository.
 
 | # | Schritt | Wo | Pflicht |
 |---|---|---|---|
@@ -344,7 +361,7 @@ Doppelpunkte bezeichnen verschachtelte JSON-Objekte; Backslashes in JSON-Pfaden 
 | `WebServer:Port` | 1-65535; ohne Angabe HTTPS 443 / HTTP 80; Quellvorlage explizit 7102 |
 | `WebServer:ListenAddress` | Standard `*`: alle verfügbaren IPv4-/IPv6-Schnittstellen; eine konkrete IP beschränkt die Bindung |
 | `WebServer:CertificateThumbprint` | Standard leer; optionale TLS-Auswahl in `LocalMachine\My`, sonst spätestes geeignetes `NotAfter` |
-| `WebServer:PageTitle` | Überschrift und Browser-Titel als Klartext; `yeti-time-stamping` |
+| `WebServer:PageTitle` | Überschrift und Browser-Titel als Klartext; `Digital Time Stamping` |
 | `WebServer:BackgroundColor` | Einfarbiger Seitenhintergrund als Hex-Farbe (`#RGB` oder `#RRGGBB`); `#eaf4ff` (helles Blau). Textfarben wechseln automatisch zwischen hellem und dunklem Hintergrund |
 | `WebServer:BackgroundImagePath` | Standard leer (kein Bild); optionaler absoluter lokaler Pfad zu einem vorhandenen Bild, etwa PNG, JPEG, SVG oder WebP, über der Hintergrundfarbe |
 | `WebServer:HeaderLogoPath` | Standard leer (kein Logo); optionaler absoluter lokaler Bildpfad für das Logo am rechten Ende der Kopfleiste |
@@ -359,7 +376,7 @@ mit Versionsnummer. Ein Seitenfeld am rechten Rand zeigt die aktuelle Zeit in UT
 in der lokalen Zeitzone des Browsers; es nutzt ein kleines Skript derselben Herkunft
 (`script-src 'self'`).
 
-Bearbeite das vorhandene `WebServer`-Objekt in der installierten Serverkonfiguration, beispielsweise:
+Das vorhandene `WebServer`-Objekt in der installierten Serverkonfiguration bearbeiten, beispielsweise:
 
 ```json
 "PageTitle": "Beispiel-TSA",
@@ -368,15 +385,15 @@ Bearbeite das vorhandene `WebServer`-Objekt in der installierten Serverkonfigura
 "BackgroundImagePath": ""
 ```
 
-Kopiere deine Bilder an diese Pfade und erlaube der Server-Dienst-SID das Lesen;
+Die Bilder sind an diese Pfade zu kopieren; der Server-Dienst-SID ist das Lesen zu erlauben;
 Schreibrechte bleiben auf Administratoren/SYSTEM beschränkt. Das geschützte
 Server-Konfigurationsverzeichnis stellt diese Rechte bereits bereit.
-Starte `Yeti.TimeStamping.Server` neu. Leere Bildpfade entfernen die Bilder. Ungültige
+`Yeti.TimeStamping.Server` ist neu zu starten. Leere Bildpfade entfernen die Bilder. Ungültige
 Titel oder Farben, fehlende Bilder, relative/UNC-Pfade und
 Dateiendungen ohne Bildtyp verhindern den Start.
 Die Bilder sind unter `/background-image` und `/header-logo` öffentlich; ihr Verzeichnis
 und lokaler Pfad werden nicht veröffentlicht. Externe Bildquellen und Inline-CSS bleiben
-gesperrt. Lege eigene Bilder ausserhalb des Programmverzeichnisses ab, damit
+gesperrt. Eigene Bilder sind ausserhalb des Programmverzeichnisses abzulegen, damit
 sie bei Updates erhalten bleiben.
 
 ### Protokollierung
@@ -483,11 +500,11 @@ Das globale Minutenlimit gilt zusätzlich und pro Instanz und wird nur für vali
 
 ### Clock-Monitor konfigurieren
 
-Bearbeite `Config\ClockMonitor\appsettings.json` im installierten Datenverzeichnis.
+`Config\ClockMonitor\appsettings.json` im installierten Datenverzeichnis bearbeiten.
 Die [Monitorvorlage](src/Yeti.TimeStamping.ClockMonitor/appsettings.json) liefert nur die Standardwerte für Neuinstallationen.
-Die Vorlage führt für NTP zürst `time.windows.com` und danach `time.nist.gov` auf.
-NTS bleibt getrennt und führt zürst `time.cloudflare.com` und danach `nts.netnod.se` auf; prüfe die Dienstinformationen von [Cloudflare](https://developers.cloudflare.com/time-services/nts/) und [Netnod](https://www.netnod.se/netnod-time/how-to-use-nts) und bestätige oder ersetze die Quellen bewusst.
-Erlaube ausgehend NTS-KE-TCP-Port 4460 und die ausgehandelten UDP-Endpunkte; Netnod verwendet derzeit UDP-Port 4123.
+Die Vorlage führt für NTP zuerst `time.windows.com` und danach `time.nist.gov` auf.
+NTS bleibt getrennt und führt zuerst `time.cloudflare.com` und danach `nts.netnod.se` auf; die Dienstinformationen von [Cloudflare](https://developers.cloudflare.com/time-services/nts/) und [Netnod](https://www.netnod.se/netnod-time/how-to-use-nts) sind zu prüfen und die Quellen bewusst zu bestätigen oder zu ersetzen.
+NTS-KE-TCP-Port 4460 und die ausgehandelten UDP-Endpunkte sind ausgehend zu erlauben; Netnod verwendet derzeit UDP-Port 4123.
 Quellen werden parallel abgefragt, nicht als geordnete Ausweichkette. Der Standard für NTP-Einzelbetrieb ist `time.windows.com`.
 Ohne zulässiges Quellenquorum bleibt die Zeitstempelausstellung gesperrt; es gibt keine erfundene Ersatzmessung.
 Neuinstallationen behalten beide Dienste bei und warnen statt Rollback bei Quellen- oder Messgrenzenproblemen.
@@ -512,26 +529,26 @@ Unveränderte Warnungen wiederholen sich nicht in Windows-Ereignissen; die Rück
 Genau 100 ms lösen keine Warnung aus. Warnungen blockieren die Ausstellung nicht, solange alle Annahmeprüfungen bestanden sind;
 das Standardbudget für absoluten Versatz plus Unsicherheit bleibt 500 ms.
 Neuinstallationen übernehmen diese Standardwerte aus dem Paket. Updates behalten explizit konfigurierte Grenzen bei;
-prüfe bestehende Monitorkonfigurationen vor einer Änderung.
+bestehende Monitorkonfigurationen sind vor einer Änderung zu prüfen.
 
 Quellen werden parallel geprüft. Erfolgreiche Offset-Intervalle einschliesslich Root-Distance müssen einen eindeutigen gemeinsamen Quorum-Bereich bilden.
 Dessen Mitte/Halbbreite ergeben Versatz/Unsicherheit; getrennte ausreichende Quorums werden abgelehnt.
 Der älteste beteiligte Messzeitpunkt bestimmt das Attestationsalter.
 Das Server-Maximalalter muss bei parallelen Quellen mindestens `IntervalSeconds + 2 * TimeoutSeconds`, bei einer Einzelquelle `IntervalSeconds + TimeoutSeconds` abdecken; der Installer prüft diese Untergrenze.
 Standard sind 60 Sekunden Pause und 90 Sekunden Maximalalter mit Reserve für
-Messung und Ablaufplanung. Updates behalten bestehende Werte bei: Passe für
-ein neues Intervall `ClockMonitor:IntervalSeconds` und das zugehörige
-Server-Maximalalter in den installierten JSON-Dateien an und starte beide
-Dienste neu. Ausdrücklich kürzere Intervalle bleiben unterstützt.
+Messung und Ablaufplanung. Updates behalten bestehende Werte bei: Für
+ein neues Intervall sind `ClockMonitor:IntervalSeconds` und das zugehörige
+Server-Maximalalter in den installierten JSON-Dateien anzupassen und beide
+Dienste neu zu starten. Ausdrücklich kürzere Intervalle bleiben unterstützt.
 Unmögliche Quorums und doppelte Protokoll-/Host-Paare verhindern den Start; Ausreisser und Fehler werden einzeln protokolliert.
 
 > [!WARNING]
 > Der Standard verlangt zwei passende Abfragen, **nicht zwei unabhängige Uhren**: NTP und NTS desselben Hosts zählen separat.
 > Vier Standardabfragen betreffen vier Hostnamen; ein reines NTP-Quorum reicht aus.
-> Wähle unabhängige Betreiber/Netze und setze `MinimumNtsSources` auf mindestens `1`, wenn Authentifizierung Pflicht sein soll.
+> Unabhängige Betreiber/Netze wählen und `MinimumNtsSources` auf mindestens `1` setzen, wenn Authentifizierung Pflicht sein soll.
 
 Zwei NTP-Quellen, zwei NTS-Quellen oder ein gemischtes Paar können das Standardquorum erfüllen.
-Setze für eine einzelne NTS-Quelle `MinimumSources` auf `1`.
+Für eine einzelne NTS-Quelle ist `MinimumSources` auf `1` zu setzen.
 Eine leere/fehlende `Sources`-Liste verwendet bisherigen Einzel-NTP-Betrieb; Quorumwerte gelten dort nicht.
 
 <details>
@@ -540,9 +557,9 @@ Eine leere/fehlende `Sources`-Liste verwendet bisherigen Einzel-NTP-Betrieb; Quo
 Messungen prüfen NTP-Version/Servermodus, Stratum, Anfragezuordnung, Zeitstempel, Roundtrip und Unsicherheit.
 Unsynchronisierte Quellen, angekündigte Schaltsekunden und Uhrsprünge über 10 ms während der Abfrage werden abgelehnt.
 Klassisches NTP v3/v4 akzeptiert nur 48-Byte-Antworten und ist **nicht kryptografisch authentifiziert**; MACs und beliebige Erweiterungen werden nicht unterstützt.
-Verwende es nur im abgesicherten Netz.
+Es sollte nur im abgesicherten Netz verwendet werden.
 
-NTS implementiert [RFC 8915](https://www.rfc-editor.org/rfc/rfc8915): TLS 1.3 mit ALPN `ntske/1`, TLS-Exporter-Schlüssel, ÄS-SIV-CMAC-256, zufällige 32-Byte-Anfrage-IDs, authentifiziertes NTPv4 und erneuerte Cookies.
+NTS implementiert [RFC 8915](https://www.rfc-editor.org/rfc/rfc8915): TLS 1.3 mit ALPN `ntske/1`, TLS-Exporter-Schlüssel, AES-SIV-CMAC-256, zufällige 32-Byte-Anfrage-IDs, authentifiziertes NTPv4 und erneuerte Cookies.
 Unauthentifizierte/wiederholte Antworten und ungültige TLS-Zertifikate zählen nie als NTS; eine NTS-Quelle wechselt nicht stillschweigend auf NTP.
 Andere konfigurierte NTP-Quellen können weiter das Quorum bilden, solange `MinimumNtsSources` dies nicht verhindert.
 
@@ -555,16 +572,16 @@ NTS authentifiziert die Quelle, nicht ihre korrekte Uhr oder Schutz gegen Netzwe
 Schlüssel/Cookies bleiben im Arbeitsspeicher und werden beim Beenden verworfen.
 Erfolgreiche Abfragen erneuern Cookies ohne neue TLS-Verbindung.
 Nach Fehlern verwendet NTS-KE exponentielle Wartezeiten: mindestens 10 Sekunden, Faktor 1,5, maximal 5 Tage.
-Erlaube DNS, NTP-UDP, NTS-KE-TCP und den ausgehandelten UDP-Endpunkt im Netzwerk.
+DNS, NTP-UDP, NTS-KE-TCP und der ausgehandelte UDP-Endpunkt sind im Netzwerk zu erlauben.
 
 </details>
 
 Der Monitor flusht eine temporäre Datei im selben Verzeichnis und ersetzt die Attestation atomar.
 Er entfernt vorhandene Attestationen beim Start, bei Mess-/Schreibfehlern und beim kontrollierten Stoppen.
 Schlägt das Entfernen fehl, wird ein kritischer Fehler protokolliert und die Verarbeitung beendet; ein Absturz kann eine Datei hinterlassen, die der Server nach Ablauf des Maximalalters ablehnt.
-Wähle Alters-/Versatzgrenzen nicht lockerer als betrieblich erforderlich.
+Alters-/Versatzgrenzen sollten nicht lockerer als betrieblich erforderlich gewählt werden.
 Nur ein Schreiber darf einen Attestationspfad besitzen; seine `.lock`-Datei bleibt nach dem Stoppen bestehen, ist dann aber nicht mehr gesperrt.
-Lösche diese Sperrdatei nicht während des Betriebs.
+Diese Sperrdatei darf nicht während des Betriebs gelöscht werden.
 
 ## 8. Zertifikate und Schlüsselzugriff
 
@@ -573,22 +590,22 @@ Lösche diese Sperrdatei nicht während des Betriebs.
 Die [TSA-Zertifikatsanleitung](readme-tsa-certificates-de.md) beschreibt die
 Beantragung bei Standalone- und Enterprise-AD-CS mit Maschinenschlüssel in `LocalMachine\My`.
 
-1. Erzeuge auf dem Zielhost einen dedizierten RSA-Schlüssel mit mindestens 2048 Bit, vorzugsweise 3072, nach Möglichkeit nicht exportierbar.
-   Übergib den CSR an deine CA und verknüpfe das ausgestellte Zertifikat mit dem lokalen privaten Schlüssel.
-2. Verlange genau **eine kritische EKU**, `id-kp-timeStamping` (`1.3.6.1.5.5.7.3.8`), `KeyUsage` mit `digitalSignature` und ein Nicht-CA-Zertifikat.
+1. Auf dem Zielhost einen dedizierten RSA-Schlüssel mit mindestens 2048 Bit, vorzugsweise 3072, nach Möglichkeit nicht exportierbar erzeugen.
+   Den CSR an die CA übergeben und das ausgestellte Zertifikat mit dem lokalen privaten Schlüssel verknüpfen.
+2. Verlangt wird genau **eine kritische EKU**, `id-kp-timeStamping` (`1.3.6.1.5.5.7.3.8`), `KeyUsage` mit `digitalSignature` und ein Nicht-CA-Zertifikat.
    Allgemeine TLS-Zertifikate, zusätzliche EKUs und nichtkritische Zeitstempel-EKUs werden abgewiesen.
-3. Bevorzuge für Dienste `LocalMachine\My`. Gib der Server-Dienst-SID Zugriff auf den privaten Schlüssel.
+3. Für Dienste ist `LocalMachine\My` zu bevorzugen. Der Server-Dienst-SID ist Zugriff auf den privaten Schlüssel zu geben.
    `CurrentUser` meint das laufende Dienstkonto, nicht den angemeldeten Administrator.
    Der Installer unterstützt CNG-Schlüssel des Microsoft Software Key Storage Providers und dateibasierte RSA-CSP-Schlüssel.
    Automatische ACLs für Hardware-/HSM-/andere Provider werden abgewiesen; solche Bereitstellungen müssen separat providerseitig vorbereitet werden.
-4. Konfiguriere den expliziten Thumbprint und deine Policy-OID. Es gibt keine Ersatzwahl für das TSA-Zertifikat.
+4. Der explizite Thumbprint und die Policy-OID sind zu konfigurieren. Es gibt keine Ersatzwahl für das TSA-Zertifikat.
    Fehlende/ungültige Zertifikate, unzugreifbare Schlüssel oder fehlende private RSA-Schlüssel blockieren die Ausstellung; Zugriffsfehler werden protokolliert.
-5. Veröffentliche Kette und Vertrauensanker separat. Mit `certReq=true` enthält die Antwort das TSA-Blattzertifikat, nicht automatisch die gesamte CA-Kette.
+5. Kette und Vertrauensanker sind separat zu veröffentlichen. Mit `certReq=true` enthält die Antwort das TSA-Blattzertifikat, nicht automatisch die gesamte CA-Kette.
 
 Das Zertifikat wird pro Prozess gecacht; seine Gültigkeit wird vor jeder Signatur geprüft.
-Prüfe bei Rotation den Ersatz, aktualisiere Thumbprint/Rechte und starte Instanzen neu.
+Bei Rotation sind der Ersatz zu prüfen, Thumbprint/Rechte zu aktualisieren und Instanzen neu zu starten.
 Entfernen aus dem Speicher entzieht einem laufenden Prozess allein keinen bereits geöffneten Schlüssel.
-Stoppe bei Kompromittierung den Dienst und sperre den Schlüsselzugriff. Eine unabhängige CA-Sperrprüfung ist nicht implementiert.
+Bei Kompromittierung sind der Dienst zu stoppen und der Schlüsselzugriff zu sperren. Eine unabhängige CA-Sperrprüfung ist nicht implementiert.
 Nicht-Exportierbarkeit muss bei der Schlüsselerstellung und durch den Provider abgesichert werden, nicht durch diese Anwendung.
 Der selbstsignierte Test-Signer existiert nur im Testprojekt und ist nicht produktiv registriert.
 
@@ -600,30 +617,40 @@ SAN/DNS-Name und Kette müssen zu Adresse und Clientvertrauen passen.
 Ohne expliziten TLS-Thumbprint wählt der Dienst das geeignete Zertifikat mit spätestem `NotAfter`.
 Eine ungültige explizite Auswahl oder ein unzugreifbarer ausgewählter Schlüssel verhindert den Start: kein Zertifikats- oder HTTP-Fallback.
 
-Die Auswahl erfolgt beim Start. Gib nach Rotation der Server-SID Zugriff auf den neuen Schlüssel und starte neu; der laufende Dienst ändert keine Schlüssel-ACLs.
+Die Auswahl erfolgt beim Start. Nach Rotation ist der Server-SID Zugriff auf den neuen Schlüssel zu geben und neu zu starten; der laufende Dienst ändert keine Schlüssel-ACLs.
 Der Installer schreibt seine TSA-/TLS-Auswahl in die entsprechenden JSON-Abschnitte.
-Leere den TLS-Thumbprint nur bei bewusst gewünschter automatischer Auswahl und vorbereiteten Rechten.
-Für ausdrückliches HTTP setze `WebServer.Protocol` auf `http` und konfiguriere den Port; es gibt keinen zweiten Listener oder Redirect.
+Der TLS-Thumbprint ist nur bei bewusst gewünschter automatischer Auswahl und vorbereiteten Rechten zu leeren.
+Für ausdrückliches HTTP sind `WebServer.Protocol` auf `http` zu setzen und der Port zu konfigurieren; es gibt keinen zweiten Listener oder Redirect.
 Alte `Kestrel:Endpoints`, `Kestrel:Certificates` und `Tls:CertificateThumbprint` müssen auf `WebServer` umgestellt werden.
 
 ## 9. Verlässliche Uhrzeit
 
 Der Monitor **misst die Host-Uhr; er stellt sie nicht und konfiguriert W32Time nicht**.
 Eine Messung belegt den beobachteten Versatz, nicht W32Times internen Zustand oder dessen konfigurierte Quelle.
-Betreibe beide Prozesse auf demselben Host und richte dessen vertrauenswürdige Synchronisation unabhängig ein.
-Erzeuge niemals Attestationen mit einem Timer, der nur die aktuelle Zeit schreibt.
+Beide Prozesse sind auf demselben Host zu betreiben; dessen vertrauenswürdige Synchronisation ist unabhängig einzurichten.
+Attestationen dürfen niemals mit einem Timer erzeugt werden, der nur die aktuelle Zeit schreibt.
 
 Die lokale Übergabe hat dieses Schema; der historische Zeitpunkt ist nur ein Beispiel, keine verwendbare Attestation:
 
 ```json
 {
   "CheckedAtUtc": "2026-11-11T12:00:00Z",
-  "OffsetMilliseconds": 12.5
+  "OffsetMilliseconds": 12.5,
+  "MinimumSources": 2,
+  "Sources": [
+    { "Protocol": "ntp", "Server": "time.windows.com", "Port": 123 },
+    { "Protocol": "nts", "Server": "time.cloudflare.com", "Port": 4460 }
+  ]
 }
 ```
 
 Ein positiver Versatz bedeutet, dass die Host-Uhr vorgeht.
-Fehlende Felder, Zukunftszeit, veraltete Messung oder zu hoher Versatz führen zu `timeNotAvailable`.
+Fehlendes `CheckedAtUtc`/`OffsetMilliseconds`, Zukunftszeit, veraltete Messung oder zu hoher Versatz führen zu `timeNotAvailable`.
+`MinimumSources` und `Sources` sind rein informativ: Der Monitor übernimmt sie aus seiner
+`ClockMonitor`-Konfiguration, damit die öffentliche Startseite die Referenzzeitquellen anzeigen kann.
+Jede Quelle kann `OffsetMilliseconds`, `RoundTripMilliseconds`, `UncertaintyMilliseconds` und `InQuorum`
+der letzten Messung enthalten (null bei einer Quelle ohne Antwort); der Server veröffentlicht sie anonym unter
+`/clock-status`, und die Startseite zeigt sie live unter der Uhr an.
 Nur der Monitor darf schreiben; der Server braucht ausschliesslich Leserechte.
 
 ## 10. Client-Nutzung und Protokoll
@@ -637,8 +664,8 @@ signtool verify /pa /v script.signed.ps1
 Get-AuthenticodeSignature -LiteralPath .\script.signed.ps1 | Format-List Status, SignerCertificate, TimeStamperCertificate
 ```
 
-Sichere vor einer Signaturänderung das Original und stelle Clientvertrauen in die TSA-Kette sicher.
-Konfiguriere für einen reinen Loopback-HTTP-Test ausdrücklich `WebServer.Protocol: "http"`, `WebServer.Port: 5167` und `WebServer.ListenAddress: "127.0.0.1"`; verwende danach `http://localhost:5167/tsa`.
+Vor einer Signaturänderung sind das Original zu sichern und Clientvertrauen in die TSA-Kette sicherzustellen.
+Für einen reinen Loopback-HTTP-Test sind ausdrücklich `WebServer.Protocol: "http"`, `WebServer.Port: 5167` und `WebServer.ListenAddress: "127.0.0.1"` zu konfigurieren; danach ist `http://localhost:5167/tsa` zu verwenden.
 Dieser Listener ist standardmässig nicht aktiv und keine Empfehlung für externes HTTP.
 
 - Imprints: SHA-256/384/512; CMS-Signatur: RSA PKCS#1 v1.5 / SHA-256.
@@ -647,7 +674,7 @@ Dieser Listener ist standardmässig nicht aktiv und keine Empfehlung für extern
 - Transportfehler sind keine Zeitstempelantworten: HTTP 413 über 16 KiB, 415 bei falschem Content-Type, 429 bei Limit/Wartezeit, 403 bei IP-Sperre und 503 bei ausgeschöpften IP-Zuständen.
 - `genTime` ist UTC mit Millisekundenauflösung. Es gibt keine `accuracy`-Garantie oder Zusicherung von `ordering=true`.
 - Positive zufällige Seriennummern haben bis zu 160 Bit; Eindeutigkeit ist probabilistisch. Strenge globale Sequenzen erfordern vor Produktivbetrieb einen transaktionalen instanzübergreifenden Seriennummernspeicher.
-- `/health/live` belegt nur Prozesslebendigkeit. Überwache Zeitquellen, Zertifikate und Schlüsselzugriff und verifiziere echte Anfragen extern für Betriebsbereitschaft.
+- `/health/live` belegt nur Prozesslebendigkeit. Zeitquellen, Zertifikate und Schlüsselzugriff sind zu überwachen und echte Anfragen für die Betriebsbereitschaft extern zu verifizieren.
 
 ## 11. Fehlerbehebung
 
@@ -666,7 +693,7 @@ Dieser Listener ist standardmässig nicht aktiv und keine Empfehlung für extern
 | Installation/Update scheitert vor Änderungen | Vorhandenes Ziel, belegter Port, Alt-/Teilinstallation oder nicht unterstützter Provider | Expliziten Installerfehler lesen und Voraussetzung korrigieren; Prüfung nicht umgehen |
 | Liveness gesund, Zeitstempel scheitern | Liveness ist keine Bereitschaft | Echte RFC-3161-Antwort prüfen und Zertifikats-/Uhrbereitschaft überwachen |
 
-Lies **Windows-Ereignisanzeige > Windows-Protokolle > Anwendung** mit den beiden Dienstnamen als Quellen.
+**Windows-Ereignisanzeige > Windows-Protokolle > Anwendung** ist mit den beiden Dienstnamen als Quellen zu lesen.
 Konsolenstarts zeigen Messergebnisse/Fehler direkt; Entwicklung beschreibt [Run locally](developer.md#run-locally).
 
 ## 12. Sicherheit und Einschränkungen
@@ -683,12 +710,12 @@ Konsolenstarts zeigen Messergebnisse/Fehler direkt; Entwicklung beschreibt [Run 
 
 ## 13. Mitwirken und Support
 
-Beginne für Entwicklung, Quellcode-Build, Tests und Paketbau mit dem [Entwicklerhandbuch](developer.md#build-and-test) und seiner [Beitragscheckliste](developer.md#contribution-checklist).
+Das Projekt wird vollständig über [GitHub Issues](https://github.com/Kili69/yeti-time-stamping/issues) verwaltet: Fehlermeldungen, Funktionswünsche, Fragen und Supportanfragen werden dort als Issue erfasst und diskutiert.
+Vor dem Anlegen sollte geprüft werden, ob bereits ein passendes Issue existiert. Eine Meldung sollte Version (siehe Startseite des Dienstes), Windows-Version, Installationsart, erwartetes und tatsächliches Verhalten sowie relevante Auszüge aus dem Windows-Ereignisprotokoll **Anwendung** enthalten.
+Änderungen am Quellcode oder an der Dokumentation werden als Pull Request eingereicht und mit dem zugehörigen Issue verknüpft.
+Für Entwicklung, Quellcode-Build, Tests und Paketbau ist mit dem [Entwicklerhandbuch](developer.md#build-and-test) und seiner [Beitragscheckliste](developer.md#contribution-checklist) zu beginnen.
 Die [Code-Referenz](code-map.md) ordnet Komponenten und Tests zu, statt sie hier zu duplizieren.
-Die Versionierung unterscheidet `main` von Branch-Builds; lies vor Änderungen den verlinkten Versionierungsleitfaden.
-Nimm keine Schlüssel, Anfrageinhalte oder sensiblen Betriebsdaten in Meldungen auf.
-
-[TODO: Supportkanal und Pull-Request-Regeln mit den Repository-Verantwortlichen bestätigen.]
+Schlüssel, Anfrageinhalte oder sensible Betriebsdaten dürfen nicht in Issues, Pull Requests oder Logauszüge aufgenommen werden.
 
 ## 14. Weitere Dokumentation
 

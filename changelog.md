@@ -20,6 +20,18 @@ When component versions differ, identify the affected component in each entry.
   TSA description with RFC compliance statement, certificate, RFC 3161 interface,
   policy and data protection, plus a UTC/browser-local clock at the right edge.
   The default background is now a solid color.
+- Page heading now defaults to "Digital Time Stamping"; the section navigation is an icon
+  menu that highlights the section in view; the TSA introduction explains what a TSA is,
+  where timestamps are used, what the service provides and which reference time sources
+  the clock monitor uses.
+- The home page shows the current reference offset below the clock: the attested offset,
+  the age of the measurement and each reference source's offset, refreshed every 10 seconds
+  from the new anonymous `/clock-status` endpoint. The clock monitor adds per-source results
+  to the clock attestation for this purpose.
+- The public page offers the TSA certificate currently in use as a download
+  (`/tsa-certificate.cer` and `/tsa-certificate.pem`); only the public certificate is exported.
+- The clock monitor additionally writes `MinimumSources` and `Sources` into the clock
+  attestation so the public page can list the configured reference time sources.
 
 ### Added
 

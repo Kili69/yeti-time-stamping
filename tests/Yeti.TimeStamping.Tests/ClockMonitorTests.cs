@@ -277,7 +277,7 @@ public sealed class ClockMonitorTests
             using var reader = new StreamReader(previous);
             Assert.Equal("previous", await reader.ReadToEndAsync());
             using var json = JsonDocument.Parse(await File.ReadAllTextAsync(path));
-            Assert.Equal(2, json.RootElement.EnumerateObject().Count());
+            Assert.Equal(4, json.RootElement.EnumerateObject().Count());
             Assert.Equal(now, json.RootElement.GetProperty("CheckedAtUtc").GetDateTimeOffset());
             Assert.Equal(12.5, json.RootElement.GetProperty("OffsetMilliseconds").GetDouble());
             var clock = new AttestedClock(Options.Create(new TsaOptions { ClockAttestationPath = path }),

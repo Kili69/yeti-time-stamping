@@ -3,10 +3,35 @@
   <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
   <resheader name="version"><value>2.0</value></resheader>
   <data name="Lead" xml:space="preserve"><value>Zeitstempel anfordern. Ohne Benutzerkonto.</value></data>
+  <data name="DownloadCer" xml:space="preserve"><value>Zertifikat herunterladen (.cer)</value></data>
+  <data name="DownloadPem" xml:space="preserve"><value>Zertifikat herunterladen (PEM)</value></data>
+  <data name="DownloadNote" xml:space="preserve"><value>Dies ist das aktuell verwendete öffentliche TSA-Signaturzertifikat. Es enthält weder den privaten Schlüssel noch die CA-Kette; zur Prüfung von Zeitstempeln wird es zusammen mit den vertrauenswürdigen Stamm- und Zwischenzertifikaten verwendet.</value></data>
+  <data name="OffsetTitle" xml:space="preserve"><value>Referenz-Offset</value></data>
+  <data name="OffsetChecked" xml:space="preserve"><value>Geprüft vor #AGE# s · Grenze ±#LIMIT# ms</value></data>
+  <data name="OffsetStale" xml:space="preserve"><value>Messung veraltet (#AGE# s) – Ausstellung pausiert</value></data>
+  <data name="OffsetUnavailable" xml:space="preserve"><value>Keine bestätigte Messung – Ausstellung pausiert</value></data>
+  <data name="OffsetSourceDown" xml:space="preserve"><value>keine Antwort</value></data>
+  <data name="OffsetSourceOutlier" xml:space="preserve"><value>ausserhalb des Quorums</value></data>
+  <data name="OffsetNote" xml:space="preserve"><value>Abweichung der Serveruhr von den Referenzzeitquellen; positiv bedeutet, dass die Serveruhr vorgeht. Aktualisiert sich automatisch.</value></data>
   <data name="NavigationLabel" xml:space="preserve"><value>Abschnitte</value></data>
   <data name="NavAbout" xml:space="preserve"><value>Über die TSA</value></data>
   <data name="AboutTitle" xml:space="preserve"><value>Was ist eine TSA?</value></data>
-  <data name="AboutDescription" xml:space="preserve"><value>Eine Zeitstempelstelle (Time Stamping Authority, TSA) stellt kryptografisch signierte Zeitstempel aus. Sie belegen, dass Daten, identifiziert durch ihren Hashwert, zu einem bestimmten Zeitpunkt existiert haben und seitdem nicht veraendert wurden.</value></data>
+  <data name="AboutDescription" xml:space="preserve"><value>Eine Zeitstempelstelle (Time Stamping Authority, TSA) ist eine vertrauenswürdige dritte Stelle, die kryptografisch signierte Zeitstempel ausstellt. Ein Zeitstempel belegt, dass Daten, identifiziert durch ihren Hashwert, zu einem bestimmten Zeitpunkt existiert haben und seitdem nicht verändert wurden. Das lässt sich später mit dem TSA-Zertifikat prüfen, ohne dem Urheber der Daten vertrauen zu müssen.</value></data>
+  <data name="AboutHowItWorks" xml:space="preserve"><value>Der Client berechnet den Hashwert eines Dokuments oder einer Signatur und sendet nur diesen Hashwert an die TSA. Die TSA ergänzt die aktuelle UTC-Zeit und signiert beides mit ihrem privaten Schlüssel. Das entstehende Zeitstempel-Token geht an den Client zurück und wird zusammen mit den Daten aufbewahrt. Das Protokoll ist in RFC 3161 standardisiert und durch RFC 5816 erweitert.</value></data>
+  <data name="UsesTitle" xml:space="preserve"><value>Wofür Zeitstempel verwendet werden</value></data>
+  <data name="UseCodeSigning" xml:space="preserve"><value>Code-Signierung: Eine mit Zeitstempel versehene Signatur bleibt gültig, auch wenn das Signaturzertifikat abgelaufen ist (Authenticode, Java, Installer, Skripte).</value></data>
+  <data name="UseDocuments" xml:space="preserve"><value>Dokumente und elektronische Signaturen: PDF-Signaturen, Verträge und Rechnungen erhalten einen belegbaren Signaturzeitpunkt.</value></data>
+  <data name="UseArchive" xml:space="preserve"><value>Langzeitarchivierung: Zeitstempel sichern die Integrität von Akten, Protokollen und Backups über viele Jahre.</value></data>
+  <data name="UseEvidence" xml:space="preserve"><value>Nachweis und Priorität: Belegen, dass ein Entwurf, Quellcode oder Forschungsergebnis an einem bestimmten Tag existierte.</value></data>
+  <data name="ServiceTitle" xml:space="preserve"><value>Was dieser Dienst leistet</value></data>
+  <data name="ServiceIssues" xml:space="preserve"><value>Er beantwortet RFC-3161-Anfragen unter POST /tsa und signiert Zeitstempel mit seinem TSA-Zertifikat (Hashwerte nach SHA-256, SHA-384 und SHA-512 werden akzeptiert).</value></data>
+  <data name="ServiceHashOnly" xml:space="preserve"><value>Er verarbeitet ausschließlich Hashwerte. Deine Dokumente und Dateinamen verlassen deinen Rechner nie.</value></data>
+  <data name="ServiceRefuses" xml:space="preserve"><value>Er stellt nur dann einen Zeitstempel aus, wenn die Uhr geprüft ist: Ein separater Uhrenwächter muss die Zeit innerhalb der letzten {0} Sekunden mit höchstens {1} ms Abweichung bestätigt haben. Andernfalls wird die Anfrage abgelehnt, statt mit ungeprüfter Zeit zu signieren.</value></data>
+  <data name="ServiceNoAccount" xml:space="preserve"><value>Es sind weder Benutzerkonto noch Registrierung erforderlich.</value></data>
+  <data name="SourcesTitle" xml:space="preserve"><value>Referenzzeitquellen</value></data>
+  <data name="SourcesIntro" xml:space="preserve"><value>Der Uhrenwächter vergleicht die Serveruhr laufend mit {1} unabhängigen Referenzzeitquellen. Die Zeit gilt nur als bestätigt, wenn mindestens {0} davon übereinstimmen:</value></data>
+  <data name="SourcesNote" xml:space="preserve"><value>NTP ist das übliche Netzwerk-Zeitprotokoll. NTS (Network Time Security, RFC 8915) authentifiziert die Zeitquelle zusätzlich kryptografisch.</value></data>
+  <data name="SourcesUnavailable" xml:space="preserve"><value>Die Referenzzeitquellen sind derzeit nicht verfügbar, weil der Uhrenwächter keine bestätigte Messung veröffentlicht hat.</value></data>
   <data name="RfcCompliant" xml:space="preserve"><value>RFC-konform: implementiert RFC 3161 und RFC 5816</value></data>
   <data name="ClockTitle" xml:space="preserve"><value>Aktuelle Zeit</value></data>
   <data name="ClockLocal" xml:space="preserve"><value>Lokale Zeit</value></data>
