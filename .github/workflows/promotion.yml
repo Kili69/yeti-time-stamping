@@ -1,0 +1,32 @@
+name: Dev promotion policy
+
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+  statuses: write
+
+jobs:
+  promotion:
+    name: Check Dev promotion
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require this repository's Dev branch
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_BRANCH: ${{ github.head_ref }}
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          $allowed = $env:HEAD_BRANCH -ceq 'Dev' -and $env:HEAD_REPOSITORY -ceq $env:GITHUB_REPOSITORY
+          $state = if ($allowed) { 'success' } else { 'failure' }
+          $description = if ($allowed) { 'Promotion from Dev is allowed.' } else { 'Only this repository''s Dev branch may update main.' }
+          & gh api --method POST "repos/$env:GITHUB_REPOSITORY/statuses/$env:HEAD_SHA" `
+            -f "state=$state" -f 'context=Dev promotion' -f "description=$description" `
+            -f "target_url=$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot publish the promotion policy status.' }
+          if (-not $allowed) { throw $description }

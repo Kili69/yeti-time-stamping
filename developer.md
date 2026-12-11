@@ -545,11 +545,15 @@ CI can provide `ServerBuildCounter` and `MonitorBuildCounter` separately.
 
 Develop on feature branches based on `Dev` and merge reviewed changes into `Dev`.
 Promote releases through a pull request from the same repository's `Dev` branch
-to `main`; the `Check promotion branch` CI job rejects other main PR sources.
+to `main`. The trusted [promotion workflow](.github/workflows/promotion.yml) runs
+from the base branch on `pull_request_target`, without checking out or executing
+PR code, and sets the required `Dev promotion` commit status. Other main PR
+sources receive a failing status; changing the workflow in a PR cannot change
+the policy used for that PR.
 Dependabot also targets `Dev`. Keep `Dev` after merging; do not auto-delete it.
 
 To enforce this process, protect `main` with required pull requests and the
-`Check promotion branch`, `test (ubuntu-latest)` and `test (windows-latest)` checks,
+`Dev promotion`, `test (ubuntu-latest)` and `test (windows-latest)` checks,
 apply the rules to administrators, and disable force pushes and deletion.
 GitHub Free does not support this protection for private repositories.
 Without an eligible plan or public visibility, the CI check is advisory:
