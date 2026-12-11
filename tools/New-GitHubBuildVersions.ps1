@@ -26,7 +26,8 @@ Full 40-character SHA of the commit that receives the tags.
 Name of the built branch; determines whether the product version carries a branch suffix.
 .OUTPUTS
 None. Results are appended to the file named by GITHUB_OUTPUT as 'server_counter=NN',
-'monitor_counter=NN' and 'build_date=yyyyMMdd' for use by later workflow steps.
+'monitor_counter=NN', 'server_version', 'monitor_version' and 'build_date=yyyyMMdd'
+for use by later workflow steps.
 .EXAMPLE
 .\tools\New-GitHubBuildVersions.ps1 -Repository $env:GITHUB_REPOSITORY -Commit $env:GITHUB_SHA -Branch main
 Allocates the next server and clock-monitor versions for the current commit (inside a workflow step).
@@ -106,6 +107,8 @@ try {
                 # Hand the counter to later workflow steps (ServerBuildCounter/MonitorBuildCounter in ci.yml) for the real build.
                 $name = if ($component -eq 'server') { 'server_counter' } else { 'monitor_counter' }
                 "$name=$($next.ToString('D2'))" | Add-Content -LiteralPath $env:GITHUB_OUTPUT
+                $versionName = if ($component -eq 'server') { 'server_version' } else { 'monitor_version' }
+                "$versionName=$version" | Add-Content -LiteralPath $env:GITHUB_OUTPUT
                 Write-Host "Allocated $tag"
                 $allocated = $true
                 break

@@ -155,7 +155,8 @@ Quellcode-Build und Entwicklungswerkzeuge stehen unter [Entwicklungsvoraussetzun
 
 1. Das zur Architektur passende Paket unter [Releases](https://github.com/Kili69/yeti-time-stamping/releases) herunterladen:
    `yeti-time-stamping-win-x64.zip` oder `yeti-time-stamping-win-arm64.zip`.
-   Die ersten Pakete sind noch nicht veröffentlicht.
+   Jeder erfolgreiche `main`-Build veröffentlicht beide Installations-ZIPs und
+   SHA-256-Prüfsummen als versioniertes GitHub-Release.
 2. Das gesamte ZIP entpacken, beispielsweise nach `C:\Packages\yeti-time-stamping`.
    Es enthält `Install-YetiTsa.ps1`, englische/deutsche READMEs und Zertifikatsanleitungen, `LICENSE`, `Server` und `ClockMonitor` mit Laufzeiten, Webdateien und JSON-Vorlagen.
    Zertifikate und private Schlüssel sind nie enthalten.
@@ -181,6 +182,7 @@ Quellcode-Build und Entwicklungswerkzeuge stehen unter [Entwicklungsvoraussetzun
    ```
 
    Ohne `-NonInteractive` werden Zertifikate bestätigt sowie Verzeichnisse, Port und Quellen abgefragt.
+   Fehlt `-PolicyOid`, fragt der Installer zusätzlich die eigene Policy-OID als Pflichteingabe ohne Vorgabewert ab.
    Neuinstallationen prüfen NTP/NTS-Protokollantworten ohne RTT-, Versatz- oder Unsicherheitsgrenzen.
    Nicht erreichbare/ungültige Quellen und Messungen ausserhalb der Laufzeitgrenzen erzeugen Warnungen statt Rollback.
    Beide Dienste starten; der Installer prüft Listener und TSA-Zertifikatszugriff im Dienstkontext.
@@ -197,7 +199,7 @@ Der [Installer](tools/Install-YetiTsa.ps1) unterstützt diese Neuinstallationspa
 
 | Parameter | Beschreibung | Standard |
 |---|---|---|
-| `-PolicyOid` | Eigene TSA-Policy; bei unbeaufsichtigter Neuinstallation Pflicht | Interaktiv kann ein gültiger Paketwert erhalten bleiben |
+| `-PolicyOid` | Eigene TSA-Policy; bei unbeaufsichtigter Neuinstallation Pflicht | Keiner; wird interaktiv abgefragt, wenn nicht angegeben |
 | `-TsaCertificateThumbprint` | Explizites TSA-Zertifikat; Kompatibilitätsaliase `-CertificateThumbprint` und `-Thumbprint` | Geeignetes, im Maschinenkontext vertrauenswürdiges Zertifikat mit spätestem `NotAfter` |
 | `-TlsCertificateThumbprint` | Separates HTTPS-Zertifikat | Interaktive Auswahl; unbeaufsichtigt spätestes geeignetes `NotAfter` |
 | `-InstallDirectory` | Neues lokales Programmverzeichnis | `%ProgramFiles%\yeti-time-stamping` |
