@@ -109,9 +109,9 @@ Optional ASP.NET Core HTTP hostname filter; default: * (all hostnames).
 Separate multiple names with semicolons, for example tsa.example.test;tsa.local.
 This filters Host headers, not firewall access or client IP addresses.
 .PARAMETER PolicyOid
-TSA policy OID replacing the value in the published server configuration.
-Required for non-interactive new installations; optional interactively, retaining
-the package OID when omitted.
+Operator-controlled TSA policy OID for new installations.
+Required for non-interactive new installations; requested interactively when
+omitted. There is no default, and package values are not used.
 Requires a dotted OID of nonnegative decimal components without leading zeros.
 The first component is 0, 1 or 2; when it is 0 or 1, the second is at most 39.
 The operator is responsible for OID allocation and policy contents.
@@ -228,14 +228,14 @@ function Test-YetiCertificate {
     try {
         # TSA requires RSA >= 2048, exclusively critical timeStamping EKU and digitalSignature.
         if ($Purpose -eq 'TSA') {
-            return ($null -ne $rsa -and $rsa.KeySize -ge 2048 -and $eku[0].Critical -and
+            return ($null -ne $rsa -and $rsa.get_KeySize() -ge 2048 -and $eku[0].Critical -and
                 $eku[0].EnhancedKeyUsages.Count -eq 1 -and $eku[0].EnhancedKeyUsages[0].Value -eq '1.3.6.1.5.5.7.3.8' -and
                 $usage.Count -eq 1 -and ($usage[0].KeyUsages -band [System.Security.Cryptography.X509Certificates.X509KeyUsageFlags]::DigitalSignature) -ne 0)
         }
         # TLS allows RSA >= 2048 or ECDSA >= 256 with Server Authentication EKU.
         # An absent KeyUsage is accepted; otherwise digitalSignature must be allowed.
         $ecdsa = [System.Security.Cryptography.X509Certificates.ECDsaCertificateExtensions]::GetECDsaPublicKey($Certificate)
-        return ((($null -ne $rsa -and $rsa.KeySize -ge 2048) -or ($null -ne $ecdsa -and $ecdsa.KeySize -ge 256)) -and
+        return ((($null -ne $rsa -and $rsa.get_KeySize() -ge 2048) -or ($null -ne $ecdsa -and $ecdsa.get_KeySize() -ge 256)) -and
             @($eku[0].EnhancedKeyUsages | Where-Object Value -eq '1.3.6.1.5.5.7.3.1').Count -gt 0 -and
             ($usage.Count -eq 0 -or ($usage[0].KeyUsages -band [System.Security.Cryptography.X509Certificates.X509KeyUsageFlags]::DigitalSignature) -ne 0))
     }
@@ -827,6 +827,21 @@ function Test-YetiPolicyOid {
     return $Oid -match '\A(?:[01]\.(?:[0-9]|[12][0-9]|3[0-9])|2\.(?:0|[1-9][0-9]*))(?:\.(?:0|[1-9][0-9]*))*\z'
 }
 
+function Read-YetiPolicyOid {
+    <#
+    .SYNOPSIS
+    Requires an operator-controlled policy OID without a suggested default.
+    #>
+    [CmdletBinding()]
+    param()
+    while ($true) {
+        $answer = ([string](Read-Host 'TSA policy OID (operator-controlled; Q to cancel)')).Trim()
+        if ($answer -eq 'q') { throw 'Installation cancelled.' }
+        if (Test-YetiPolicyOid $answer) { return $answer }
+        Write-Warning 'Invalid PolicyOid. Enter a syntactically valid dotted-decimal OID, or Q to cancel.'
+    }
+}
+
 function New-YetiConfigurations {
     <#
     .SYNOPSIS
@@ -852,10 +867,9 @@ function New-YetiConfigurations {
     $Server.Timestamping.CertificateStoreLocation = 'LocalMachine'
     $attestation = Join-Path $Settings.DataDirectory 'clock-attestation.json'
     $Server.Timestamping.ClockAttestationPath = $attestation
-    # Preserve or explicitly replace the operator policy; validate the OID including its first two arcs.
-    if (-not [string]::IsNullOrEmpty($Settings.PolicyOid)) { $Server.Timestamping.PolicyOid = $Settings.PolicyOid }
-    if ([string]::IsNullOrEmpty($Server.Timestamping.PolicyOid)) { throw 'Configure a PolicyOid in the package or supply -PolicyOid.' }
-    if (-not (Test-YetiPolicyOid $Server.Timestamping.PolicyOid)) { throw 'Invalid PolicyOid. Supply a syntactically valid dotted-decimal OID.' }
+    if ([string]::IsNullOrEmpty($Settings.PolicyOid)) { throw 'Supply -PolicyOid or enter a policy OID during interactive installation.' }
+    if (-not (Test-YetiPolicyOid $Settings.PolicyOid)) { throw 'Invalid PolicyOid. Supply a syntactically valid dotted-decimal OID.' }
+    $Server.Timestamping.PolicyOid = $Settings.PolicyOid
     # Configure exactly one HTTP or HTTPS listener, without retaining legacy extra endpoints.
     $Server.AllowedHosts = $Settings.AllowedHosts
     $protocol = if ($Settings.Http) { 'http' } else { 'https' }
@@ -1587,6 +1601,9 @@ function Invoke-YetiTsaInstallation {
         $protocol = if ($Settings.Http) { 'HTTP' } else { 'HTTPS' }
         # Prompts can override suggestions; unattended calls use the supplied parameter values.
         if (-not $Settings.NonInteractive) {
+            if ([string]::IsNullOrWhiteSpace($Settings.PolicyOid)) {
+                $Settings.PolicyOid = Read-YetiPolicyOid
+            }
             $ntpDefault = if (@($Settings.NtpServer).Count -gt 0) { $Settings.NtpServer -join ',' } else { '-' }
             $ntsDefault = if (@($Settings.NtsServer).Count -gt 0) { $Settings.NtsServer -join ',' } else { '-' }
             $ntpInput = Read-YetiDefault "NTP sources (comma-separated; '-' for none)" $ntpDefault

@@ -541,24 +541,50 @@ branch name. The generator also accepts `BuildDate` (`yyyyMMdd`), `BuildCounter`
 (exactly `01`-`99`) and `BuildVersionStateDirectory` for controlled builds/tests.
 CI can provide `ServerBuildCounter` and `MonitorBuildCounter` separately.
 
+### Branches and promotion
+
+Develop on feature branches based on `Dev` and merge reviewed changes into `Dev`.
+Promote releases through a pull request from the same repository's `Dev` branch
+to `main`; the `Check promotion branch` CI job rejects other main PR sources.
+Dependabot also targets `Dev`. Keep `Dev` after merging; do not auto-delete it.
+
+To enforce this process, protect `main` with required pull requests and the
+`Check promotion branch`, `test (ubuntu-latest)` and `test (windows-latest)` checks,
+apply the rules to administrators, and disable force pushes and deletion.
+GitHub Free does not support this protection for private repositories.
+Without an eligible plan or public visibility, the CI check is advisory:
+it cannot prevent direct pushes or an administrator merging a failed PR.
+Do not treat workflow configuration alone as active branch protection.
+
 The [GitHub Actions workflow](.github/workflows/ci.yml):
 
-1. On branch pushes, runs
+1. On pushes to `main`, runs
    [New-GitHubBuildVersions.ps1](tools/New-GitHubBuildVersions.ps1) with
    `contents: write` in the version job.
 2. Atomically reserves `build-counter/<component>/yyyyMMddNN` tags and creates
    `<component>/v<version>` tags at the source commit. Reservations remain used
    after a failed build; tags alone are not proof that tests passed.
 3. Passes one assigned version per component to the Windows/Linux test matrix.
-   Pull requests skip tag allocation and use isolated runner-local counters.
+   Other branches and pull requests skip tag allocation and use isolated
+   runner-local counters with branch suffixes.
 4. Restores, tests and publishes both components with `--no-build --no-restore`
    so publishing does not rebuild or change the tested binaries.
+5. After successful Windows/Linux tests, builds self-contained `win-x64` and
+   `win-arm64` installer ZIPs on Windows with the same assigned component
+   versions. The package job verifies the embedded versions and uploads the
+   ZIPs and SHA-256 checksum files as workflow artifacts.
+6. On each successful `main` push, verifies both checksums and publishes a
+   GitHub Release tagged `v<server-version>` at the exact source commit with
+   both ZIPs and checksum files. Each main push reserves higher daily counters;
+   no version-bump commit or recursive workflow run is needed.
 
 A version-job rerun allocates new counters; a test-job rerun with existing version
 outputs reuses them. Do not delete counter or version tags. Missing write
 permissions or exhausted counters stop the build. Tag pushes do not trigger this
-workflow, and it creates neither release commits nor GitHub Releases. Its publish
-steps do not upload downloadable artifacts or create Windows installer ZIPs.
+workflow. Failed tests or packaging prevent release publication.
+`Dev` pushes and manual workflow runs also build downloadable package artifacts
+but never create a GitHub Release. Runs are not cancelled by subsequent pushes,
+so each main commit can produce its own release.
 Dependabot checks NuGet packages and GitHub Actions weekly.
 
 ## Publish and package

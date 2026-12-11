@@ -196,6 +196,23 @@ try {
         Assert-Fails { Invoke-YetiTsaInstallation -Settings @{ NonInteractive = $true; PolicyOid = $emptyOid } } '*requires -PolicyOid*'
     }
 
+    $script:policyAnswers = [Collections.Generic.Queue[string]]::new()
+    foreach ($answer in @('', ' ', '1.40.1', '1.02.3', ' 1.3.6.1.4.1.55555.1 ')) {
+        $script:policyAnswers.Enqueue($answer)
+    }
+    function Read-Host {
+        if ($script:policyAnswers.Count -eq 0) { throw 'Unexpected additional policy prompt.' }
+        return $script:policyAnswers.Dequeue()
+    }
+    $policyWarnings = @()
+    $policy = Read-YetiPolicyOid -WarningVariable policyWarnings -WarningAction SilentlyContinue
+    Assert-Test ($policy -eq '1.3.6.1.4.1.55555.1' -and $script:policyAnswers.Count -eq 0) `
+        'Empty or invalid policy input did not retry, or valid input was not trimmed.'
+    Assert-Test (@($policyWarnings).Count -eq 4) 'Invalid policy answers did not produce visible diagnostics.'
+    $script:policyAnswers.Enqueue(' Q ')
+    Assert-Fails { Read-YetiPolicyOid } '*Installation cancelled*'
+    function Read-Host { throw 'Unexpected interactive prompt.' }
+
     $server = Get-Content -LiteralPath (Join-Path $root 'src\Yeti.TimeStamping.Server\appsettings.json') -Raw | ConvertFrom-Json
     $monitor = Get-Content -LiteralPath (Join-Path $root 'src\Yeti.TimeStamping.ClockMonitor\appsettings.json') -Raw | ConvertFrom-Json
     $defaultClock = Get-YetiClockSettings @{
@@ -240,13 +257,16 @@ try {
         $diagnosticWarnings[1].ToString() -like '*invalid or unreachable*DNS lookup failed*Installation will continue*') `
         'Source validity or measurement-limit failures aborted installation or lacked actionable warnings.'
     Assert-Fails { Write-YetiClockSourceChecks -Checks @() } '*returned no results*'
-    $policy = $server.Timestamping.PolicyOid
     $interval = $server.Timestamping.ClientRequestIntervalSeconds
     $monitorRoundTrip = $monitor.ClockMonitor.MaximumRoundTripMilliseconds
     $settings = @{
         TsaCertificateThumbprint = $long.Thumbprint; TlsCertificateThumbprint = $tls.Thumbprint
         DataDirectory = $temporary; NtpServer = 'time.example.test'; NtpPort = 124; Port = 8443; AllowedHosts = 'tsa.example.test'
     }
+    Assert-Fails { New-YetiConfigurations $server $monitor $settings } '*Supply -PolicyOid*'
+    $server.Timestamping.PolicyOid = '1.3.6.1.4.1.55555.2'
+    Assert-Fails { New-YetiConfigurations $server $monitor $settings } '*Supply -PolicyOid*'
+    $settings.PolicyOid = $policy
     $configuration = New-YetiConfigurations $server $monitor $settings
     Assert-Test ($configuration.Server.Timestamping.CertificateStoreLocation -eq 'LocalMachine') 'Incorrect certificate store location.'
     Assert-Test ($configuration.Server.Timestamping.CertificateThumbprint -eq $long.Thumbprint) 'Incorrect TSA certificate.'
@@ -257,7 +277,7 @@ try {
         $configuration.Monitor.Logging.File.Path -eq (Join-Path $temporary 'Logs\ClockMonitor\clock-monitor.log')) 'Default logs do not follow the installation data directory.'
     Assert-Test ($null -eq $configuration.Server.Kestrel) 'Retained legacy endpoints.'
     Assert-Test ($configuration.Server.AllowedHosts -eq 'tsa.example.test') 'Incorrect AllowedHosts.'
-    Assert-Test ($configuration.Server.Timestamping.PolicyOid -eq $policy) 'Changed the existing policy.'
+    Assert-Test ($configuration.Server.Timestamping.PolicyOid -eq $policy) 'Did not apply the entered policy.'
     Assert-Test ($configuration.Server.Timestamping.ClientRequestIntervalSeconds -eq $interval) 'Changed client protection.'
     Assert-Test ($configuration.Monitor.ClockMonitor.MaximumRoundTripMilliseconds -eq $monitorRoundTrip) 'Changed NTP measurement limits.'
     Assert-Test ($configuration.Monitor.ClockMonitor.NtpServer -eq 'time.example.test' -and $configuration.Monitor.ClockMonitor.NtpPort -eq 124) 'Incorrect NTP configuration.'
@@ -275,8 +295,8 @@ try {
     $configuration = New-YetiConfigurations $server $monitor $settings
     Assert-Test ($configuration.Server.WebServer.Protocol -eq 'https' -and $configuration.Server.WebServer.Port -eq 443 -and
         $configuration.Server.WebServer.CertificateThumbprint -eq '') 'Default HTTPS/automatic TLS configuration is incorrect.'
-    $configuration.Server.Timestamping.PolicyOid = ''
-    Assert-Fails { New-YetiConfigurations $server $monitor $settings } '*Configure a PolicyOid*'
+    $settings.PolicyOid = ''
+    Assert-Fails { New-YetiConfigurations $server $monitor $settings } '*Supply -PolicyOid*'
     $settings.PolicyOid = '1.3.6.1.4.1.55555.1'
     $configuration = New-YetiConfigurations $server $monitor $settings
     Assert-Test ($configuration.Server.Timestamping.PolicyOid -eq $settings.PolicyOid) 'Ignored policy override.'

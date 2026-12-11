@@ -23,7 +23,7 @@ yeti-time-stamping\
 |-- Directory.Build.props             Shared major version and build policy
 |-- Directory.Build.targets           Component version-generation hook
 |-- .github\
-|   |-- workflows\ci.yml            Version allocation, test and publish matrix
+|   |-- workflows\ci.yml            Promotion checks, tests, packages and releases
 |   `-- dependabot.yml              Weekly dependency update configuration
 |-- src\
 |   |-- Yeti.TimeStamping.Server\       ASP.NET Core/Razor Pages application
@@ -193,7 +193,7 @@ All files are in [tests/Yeti.TimeStamping.Tests](tests/Yeti.TimeStamping.Tests/)
 | [tools/New-GitHubBuildVersions.ps1](tools/New-GitHubBuildVersions.ps1) | GitHub Actions-only atomic tag reservations and version-job outputs through `gh api`. |
 | [tools/Install-YetiTsa.ps1](tools/Install-YetiTsa.ps1) | Elevated Windows install/update/uninstall workflow, package/certificate checks, LocalService registrations/descriptions, scoped inbound firewall rule, service-SID ACLs, startup verification and guarded artifact/key-grant cleanup. |
 | [tools/New-YetiTsaPackage.ps1](tools/New-YetiTsaPackage.ps1) | Windows self-contained x64/ARM64 publishing into fixed-name ZIPs under `release`; successful builds replace the previous package and delete older versioned ZIPs of that architecture; temporary builds are cleaned up. |
-| [.github/workflows/ci.yml](.github/workflows/ci.yml) | Push version allocation, Windows/Linux solution tests and no-rebuild publishing; no release upload step. |
+| [.github/workflows/ci.yml](.github/workflows/ci.yml) | Dev-to-main PR checks, main-only version allocation, Windows/Linux solution tests, Windows x64/ARM64 ZIP artifacts and versioned GitHub Releases after successful main builds. |
 | [.github/dependabot.yml](.github/dependabot.yml) | Weekly NuGet and GitHub Actions update checks. |
 | [.gitignore](.gitignore) | Excludes generated outputs and local build state. |
 

@@ -35,6 +35,11 @@ When component versions differ, identify the affected component in each entry.
 
 ### Added
 
+- GitHub Releases for successful `main` pushes, with automatically increased
+  component versions, self-contained Windows x64/ARM64 ZIPs and SHA-256 checksums.
+  `Dev` is the integration branch, Dependabot targets `Dev`, and CI checks
+  that promotions to `main` originate from the same repository's `Dev` branch.
+  Enforced branch protection still requires an eligible GitHub plan or visibility.
 - `WebServer.BackgroundColor` and `WebServer.HeaderLogoPath` settings for the page
   background color and the header logo.
 - Configurable public-page heading/browser title and an optional local background
@@ -66,6 +71,12 @@ When component versions differ, identify the affected component in each entry.
 
 ### Fixed
 
+- Read certificate key sizes through their getters to avoid PowerShell's
+  write-only-property error on Linux CI; certificate strength limits are unchanged.
+- New installations require an operator-supplied policy OID, prompting and retrying
+  invalid input in interactive mode when `-PolicyOid` is omitted. Removed the
+  preconfigured server policy OID; package values are no longer used as a fallback.
+  Updates continue to preserve the installed configuration.
 - Clock measurement rejections now include measured offset, round trip, root
   distance and the combined offset/uncertainty budget with configured limits.
   Installer attestation timeouts point to monitor logs and host synchronization;
